@@ -152,8 +152,8 @@ const jsonLd = {
       offers: {
         "@type": "AggregateOffer",
         priceCurrency: "CLP",
-        lowPrice: "8749",
-        highPrice: "11500",
+        lowPrice: "13990",
+        highPrice: "17990",
         offerCount: "3",
         availability: "https://schema.org/InStock",
         url: `${siteUrl}/club`,

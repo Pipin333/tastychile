@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import Image from "next/image";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
@@ -19,38 +19,52 @@ interface VolumeTier {
   bagsCount: string;
 }
 
-const VOLUME_TIERS: VolumeTier[] = [
-  {
-    id: "marsellesa-250g",
-    name: "1 Bolsa (250g)",
-    subtitle: "1 bolsa de 250g recién tostada",
-    oldPrice: 13990,
-    price: 11500,
-    discountBadge: "-18%",
-    unitPriceLabel: "$11.500 por bolsa (Normal $13.990)",
-    bagsCount: "250 gramos",
-  },
-  {
-    id: "marsellesa-1kg",
-    name: "Pack 1 Kilo",
-    subtitle: "4 bolsas de 250g · Envío gratis en Santiago",
-    oldPrice: 55960,
-    price: 39990,
-    discountBadge: "-28%",
-    unitPriceLabel: "$9.998 por bolsa (Ahorras $15.970)",
-    bagsCount: "4 × 250g (1 kg)",
-  },
-  {
-    id: "marsellesa-3kg",
-    name: "Caja 3 Kilos",
-    subtitle: "12 bolsas de 250g · Ideal para grupos, barras y oficinas",
-    oldPrice: 167880,
-    price: 104990,
-    discountBadge: "-37%",
-    unitPriceLabel: "$8.749 por bolsa (Ahorras $62.890)",
-    bagsCount: "12 × 250g (3 kg)",
-  },
-];
+function buildVolumeTiers(
+  effectivePrice: number,
+  regularPrice: number,
+  isPromo: boolean
+): VolumeTier[] {
+  const pct =
+    isPromo && regularPrice > effectivePrice
+      ? Math.round(((regularPrice - effectivePrice) / regularPrice) * 100)
+      : 0;
+  const badge = pct > 0 ? `-${pct}%` : "OFICIAL";
+
+  return [
+    {
+      id: "marsellesa-250g",
+      name: "1 Bolsa (250g)",
+      subtitle: "1 bolsa sellada de 250g",
+      oldPrice: regularPrice,
+      price: effectivePrice,
+      discountBadge: badge,
+      unitPriceLabel: isPromo
+        ? `$${effectivePrice.toLocaleString("es-CL")} por bolsa (Normal $${regularPrice.toLocaleString("es-CL")})`
+        : `$${effectivePrice.toLocaleString("es-CL")} por bolsa`,
+      bagsCount: "250 gramos",
+    },
+    {
+      id: "marsellesa-1kg",
+      name: "Pack 1 Kilo",
+      subtitle: "4 bolsas de 250g · Envío gratis en Santiago",
+      oldPrice: regularPrice * 4,
+      price: effectivePrice * 4,
+      discountBadge: badge,
+      unitPriceLabel: `$${effectivePrice.toLocaleString("es-CL")} por bolsa · Envío gratis`,
+      bagsCount: "4 × 250g (1 kg)",
+    },
+    {
+      id: "marsellesa-3kg",
+      name: "Caja 3 Kilos",
+      subtitle: "12 bolsas de 250g · Ideal para grupos, barras y oficinas",
+      oldPrice: regularPrice * 12,
+      price: effectivePrice * 12,
+      discountBadge: badge,
+      unitPriceLabel: `$${effectivePrice.toLocaleString("es-CL")} por bolsa · 12 bolsas`,
+      bagsCount: "12 × 250g (3 kg)",
+    },
+  ];
+}
 
 interface GrindMethod {
   id: string;
@@ -199,8 +213,31 @@ export default function ClubPage() {
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
   const stepContainerRef = useRef<HTMLDivElement>(null);
 
+  // Live centralized pricing synchronized from /api/public/catalog
+  const [effectiveUnitPrice, setEffectiveUnitPrice] = useState<number>(13990);
+  const [regularUnitPrice, setRegularUnitPrice] = useState<number>(17990);
+  const [isPromoActive, setIsPromoActive] = useState<boolean>(true);
+
+  useEffect(() => {
+    fetch("/api/public/catalog", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.product) {
+          setEffectiveUnitPrice(data.product.effectivePriceClp);
+          setRegularUnitPrice(data.product.regularPriceClp);
+          setIsPromoActive(Boolean(data.product.isPromoEffective));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const VOLUME_TIERS = useMemo(
+    () => buildVolumeTiers(effectiveUnitPrice, regularUnitPrice, isPromoActive),
+    [effectiveUnitPrice, regularUnitPrice, isPromoActive]
+  );
+
   // Active coffee configuration
-  const [selectedTierId, setSelectedTierId] = useState<string>("marsellesa-1kg");
+  const [selectedTierId, setSelectedTierId] = useState<string>("marsellesa-250g");
   const [selectedGrind, setSelectedGrind] = useState<string>(GRIND_METHODS[0].id);
   const [quantity, setQuantity] = useState<number>(1);
 

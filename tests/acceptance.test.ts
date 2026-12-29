@@ -1,0 +1,579 @@
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { query, closePool } from "@/lib/db";
+import { seedInitialOperations } from "../scripts/seed";
+import type { SessionUser } from "@/lib/auth";
+import { getInventorySummary, recordInventoryMovement } from "@/lib/services/inventory";
+import {
+  deliverConsignment,
+  allocateJointConsignment,
+  getPartnerDetail,
+  listPartners,
+  registerPartnerSettlement,
+} from "@/lib/services/partners";
+import { createSale, listSales, transitionSaleStatus } from "@/lib/services/sales";
+import {
+  getActivePricing,
+  getPricingHistory,
+  updatePricingPolicy,
+} from "@/lib/services/pricing";
+import { getPublicProductOffering } from "@/lib/services/public-catalog";
+import { getFinancialOverview, registerLotCost, registerOperationalExpense } from "@/lib/services/finances";
+import { getDashboardMetrics } from "@/lib/services/dashboard";
+import { createCustomer, registerCommercialSample, listCustomers } from "@/lib/services/crm";
+import { buildReportDataset, datasetToCsv, datasetToExcel } from "@/lib/services/reports";
+import { DomainError } from "@/lib/domain-errors";
+
+async function resetTestDatabase() {
+  await query(`
+    DROP TABLE IF EXISTS
+      audit_logs,
+      sessions,
+      pricing_history,
+      pricing_policies,
+      commercial_samples,
+      sale_items,
+      sales,
+      sales_channels,
+      customers,
+      partner_settlements,
+      consignment_allocations,
+      consignments,
+      inventory_movements,
+      inventory_balances,
+      partners,
+      inventory_locations,
+      lot_costs,
+      operational_expenses,
+      inventory_lots,
+      products,
+      users,
+      orders,
+      b2b_contacts,
+      waitlist,
+      schema_migrations
+    CASCADE;
+  `);
+}
+
+describe("Selva Alta Roasters ERP — Pruebas de Aceptación (Escenarios A–G)", () => {
+  let adminUser: SessionUser;
+  let diegoUser: SessionUser;
+  let karenUser: SessionUser;
+  let diegoPartnerId: string;
+  let karenPartnerId: string;
+  let productId: string;
+  let lotId: string;
+  let scenarioCSaleId: string;
+
+  beforeAll(async () => {
+    if (!process.env.DATABASE_URL) {
+      process.env.DATABASE_URL =
+        "postgresql://selvaalta:selvaalta_dev_pass@127.0.0.1:5432/selvaalta_test";
+    }
+    await resetTestDatabase();
+
+    // First verify default seed creates ONLY the single master admin account (felipe@selvaalta.cl)
+    const masterSeed = await seedInitialOperations({
+      includeInitialConsignment: false,
+      adminEmail: "felipe@selvaalta.cl",
+      adminPassword: "TestMasterPassword123!",
+    });
+    const usersAfterDefaultSeed = await query<{ email: string; role: string }>(
+      "SELECT email, role FROM users"
+    );
+    expect(usersAfterDefaultSeed.rows).toEqual([
+      { email: "felipe@selvaalta.cl", role: "ADMIN" },
+    ]);
+
+    // Seed test partner logins ONLY for RBAC & partner scenarios in the test suite
+    const seeded = await seedInitialOperations({
+      includeInitialConsignment: false,
+      adminEmail: "felipe@selvaalta.cl",
+      adminPassword: "TestMasterPassword123!",
+      createTestUsers: true,
+      diegoPassword: "TestDiegoPassword123!",
+      karenPassword: "TestKarenPassword123!",
+      operatorPassword: "TestOperatorPassword123!",
+    });
+
+    productId = masterSeed.productId;
+    lotId = masterSeed.lotId;
+    diegoPartnerId = seeded.diego.partnerId;
+    karenPartnerId = seeded.karen.partnerId;
+
+    adminUser = {
+      id: seeded.adminId,
+      email: "felipe@selvaalta.cl",
+      name: "Felipe · Administración Maestra",
+      role: "ADMIN",
+      phone: null,
+      isActive: true,
+      canRegisterSettlements: true,
+      partnerId: null,
+      partnerLocationId: null,
+    };
+
+    diegoUser = {
+      id: seeded.diego.userId!,
+      email: "diego@selvaalta.cl",
+      name: "Diego",
+      role: "SOCIO",
+      phone: null,
+      isActive: true,
+      canRegisterSettlements: true,
+      partnerId: seeded.diego.partnerId,
+      partnerLocationId: seeded.diego.locationId,
+    };
+
+    karenUser = {
+      id: seeded.karen.userId!,
+      email: "karen@selvaalta.cl",
+      name: "Karen",
+      role: "SOCIO",
+      phone: null,
+      isActive: true,
+      canRegisterSettlements: true,
+      partnerId: seeded.karen.partnerId,
+      partnerLocationId: seeded.karen.locationId,
+    };
+  });
+
+  afterAll(async () => {
+    await closePool();
+  });
+
+  it("Escenario A: Inventario inicial de 200 kg equivale exactamente a 800 bolsas de 250g y el ledger es inmutable", async () => {
+    const summary = await getInventorySummary();
+
+    expect(summary.warehouse.units).toBe(800);
+    expect(summary.warehouse.weightKg).toBe(200);
+    expect(summary.physicalTotal.units).toBe(800);
+    expect(summary.physicalTotal.weightKg).toBe(200);
+    expect(summary.sold.units).toBe(0);
+    expect(summary.reconciliation.isReconciled).toBe(true);
+
+    // Verify immutability trigger on inventory_movements prevents historical deletion/mutation
+    await expect(
+      query("DELETE FROM inventory_movements WHERE movement_code = 'MOV-INIT-0001'")
+    ).rejects.toThrow(/immutable/i);
+
+    await expect(
+      query("UPDATE inventory_movements SET quantity_units = 999 WHERE movement_code = 'MOV-INIT-0001'")
+    ).rejects.toThrow(/immutable/i);
+  });
+
+  it("Escenario B: Entrega conjunta de 3 kg (12 bolsas) a Diego y Karen sin asumir división ni reconocer venta", async () => {
+    const delivery = await deliverConsignment(
+      {
+        jointPartnerIds: [diegoPartnerId, karenPartnerId],
+        quantityUnits: 12,
+        reason: "Comercialización",
+        observations: "Entrega inicial de 3 kg en total para Diego y Karen.",
+      },
+      adminUser
+    );
+
+    expect(delivery.isJointDelivery).toBe(true);
+    expect(delivery.quantityUnits).toBe(12);
+    expect(delivery.weightKg).toBe(3);
+
+    const summary = await getInventorySummary();
+    expect(summary.warehouse.weightKg).toBe(197);
+    expect(summary.warehouse.units).toBe(788);
+    expect(summary.partnersConsignment.weightKg).toBe(3);
+    expect(summary.partnersConsignment.units).toBe(12);
+    expect(summary.physicalTotal.weightKg).toBe(200);
+    expect(summary.physicalTotal.units).toBe(800);
+    expect(summary.sold.weightKg).toBe(0);
+    expect(summary.sold.units).toBe(0);
+    expect(summary.reconciliation.isReconciled).toBe(true);
+
+    // Neither partner has fabricated individual allocation yet
+    const partnerList = await listPartners(adminUser);
+    expect(partnerList.totalConsignmentKg).toBe(3);
+    expect(partnerList.jointConsignments[0].unallocatedUnits).toBe(12);
+
+    // Subsequent individual allocation can be recorded without error (allocate 6 to Diego)
+    const alloc = await allocateJointConsignment(
+      {
+        consignmentId: delivery.consignmentId,
+        partnerId: diegoPartnerId,
+        quantityUnits: 6,
+        notes: "Asignación posterior registrada por administración",
+      },
+      adminUser
+    );
+    expect(alloc.remainingUnallocated).toBe(6);
+
+    const afterAlloc = await getInventorySummary();
+    expect(afterAlloc.warehouse.weightKg).toBe(197);
+    expect(afterAlloc.partnersConsignment.weightKg).toBe(3);
+    expect(afterAlloc.reconciliation.isReconciled).toBe(true);
+  });
+
+  it("Escenario C: Venta de socio de 1 bolsa de 250g descuenta inventario y calcula importe con precio centralizado vigente", async () => {
+    const pricing = await getActivePricing();
+    expect(pricing.effectivePriceClp).toBe(13990);
+    expect(pricing.regularPriceClp).toBe(17990);
+    expect(pricing.isPromoEffective).toBe(true);
+
+    const sale = await createSale(
+      {
+        saleType: "B2C",
+        channelCode: "VENTA_SOCIO",
+        customerName: "Cliente de Diego",
+        status: "PAGADO",
+        paymentMethod: "TRANSFERENCIA",
+        items: [{ quantityUnits: 1, grind: "Grano Entero" }],
+      },
+      diegoUser
+    );
+
+    scenarioCSaleId = sale.id;
+    expect(sale.isRecognizedSale).toBe(true);
+    expect(sale.totalClp).toBe(13990);
+    expect(sale.items?.[0].unitPriceClp).toBe(13990);
+
+    const summary = await getInventorySummary();
+    // Total inventory in partners: 3 kg - 0.25 kg = 2.75 kg (11 bags)
+    expect(summary.partnersConsignment.weightKg).toBe(2.75);
+    expect(summary.partnersConsignment.units).toBe(11);
+    // Physical total: 200 kg - 0.25 kg = 199.75 kg (799 bags)
+    expect(summary.physicalTotal.weightKg).toBe(199.75);
+    expect(summary.physicalTotal.units).toBe(799);
+    // Recognized sold: 1 bag (0.25 kg)
+    expect(summary.sold.units).toBe(1);
+    expect(summary.sold.weightKg).toBe(0.25);
+    expect(summary.reconciliation.isReconciled).toBe(true);
+
+    // Check Diego's pending settlement balance
+    const diegoDetail = await getPartnerDetail(diegoPartnerId, diegoUser);
+    expect(diegoDetail.partner.soldUnits).toBe(1);
+    expect(diegoDetail.partner.collectedClp).toBe(13990);
+    expect(diegoDetail.partner.settledClp).toBe(0);
+    expect(diegoDetail.partner.pendingSettlementClp).toBe(13990);
+  });
+
+  it("Escenario D: Rendición de socio actualiza saldo pendiente, conserva historial y concilia dinero", async () => {
+    const settlement = await registerPartnerSettlement(
+      {
+        partnerId: diegoPartnerId,
+        amountClp: 13990,
+        paymentMethod: "TRANSFERENCIA",
+        referenceNumber: "TRF-001",
+        notes: "Rendición primera venta de Diego",
+      },
+      diegoUser
+    );
+
+    expect(settlement.collectedClp).toBe(13990);
+    expect(settlement.settledClp).toBe(13990);
+    expect(settlement.pendingSettlementClp).toBe(0);
+
+    const diegoDetail = await getPartnerDetail(diegoPartnerId, diegoUser);
+    expect(diegoDetail.partner.pendingSettlementClp).toBe(0);
+    expect(diegoDetail.settlements).toHaveLength(1);
+    expect(diegoDetail.settlements[0].amountClp).toBe(13990);
+  });
+
+  it("Escenario E: Cambio de precio desde administración actualiza landing, conserva historial y preserva precios históricos en ventas previas", async () => {
+    const updated = await updatePricingPolicy(
+      {
+        regularPriceClp: 17990,
+        promoPriceClp: 14990,
+        promoActive: true,
+        reason: "Ajuste promocional segunda etapa",
+      },
+      adminUser
+    );
+
+    expect(updated.effectivePriceClp).toBe(14990);
+
+    // Public landing offering immediately reflects the new price without code changes
+    const publicOffering = await getPublicProductOffering();
+    expect(publicOffering.effectivePriceClp).toBe(14990);
+    expect(publicOffering.regularPriceClp).toBe(17990);
+    expect(publicOffering.isPromoEffective).toBe(true);
+    expect(publicOffering.isAvailable).toBe(true);
+
+    // Pricing history preserves previous and new entries
+    const history = await getPricingHistory();
+    expect(history.length).toBeGreaterThanOrEqual(2);
+    expect(history[0].previousPromoPriceClp).toBe(13990);
+    expect(history[0].newPromoPriceClp).toBe(14990);
+
+    // Previous sale from Scenario C MUST retain its historical price ($13.990)
+    const sales = await listSales(adminUser);
+    const oldSale = sales.find((s) => s.id === scenarioCSaleId);
+    expect(oldSale).toBeDefined();
+    expect(oldSale!.unitPriceClp).toBe(13990);
+    expect(oldSale!.totalClp).toBe(13990);
+  });
+
+  it("Escenario F: Seguridad y RBAC impiden a un socio consultar otro socio, finanzas globales o modificar precios", async () => {
+    // Diego listing partners sees ONLY himself (never Karen)
+    const diegoPartners = await listPartners(diegoUser);
+    expect(diegoPartners.partners.map((p) => p.id)).toEqual([diegoPartnerId]);
+
+    // Diego trying to inspect Karen's detail -> 403
+    await expect(
+      getPartnerDetail(karenPartnerId, diegoUser)
+    ).rejects.toMatchObject({ status: 403 });
+
+    // Diego trying to register a sale under Karen -> 403
+    await expect(
+      createSale(
+        {
+          saleType: "B2C",
+          channelCode: "VENTA_SOCIO",
+          partnerId: karenPartnerId,
+          status: "CONFIRMADO",
+          items: [{ quantityUnits: 1 }],
+        },
+        diegoUser
+      )
+    ).rejects.toMatchObject({ status: 403 });
+
+    // Diego trying to apply an unauthorized discount / modify price -> 403
+    await expect(
+      createSale(
+        {
+          saleType: "B2C",
+          channelCode: "VENTA_SOCIO",
+          authorizedDiscountClp: 1000,
+          status: "CONFIRMADO",
+          items: [{ quantityUnits: 1 }],
+        },
+        diegoUser
+      )
+    ).rejects.toMatchObject({ status: 403 });
+
+    // Diego trying to change centralized pricing -> 403
+    await expect(
+      updatePricingPolicy(
+        {
+          regularPriceClp: 10000,
+          promoPriceClp: 9000,
+          promoActive: true,
+        },
+        diegoUser
+      )
+    ).rejects.toMatchObject({ status: 403 });
+
+    // Diego trying to read global finances -> 403
+    await expect(getFinancialOverview(diegoUser)).rejects.toMatchObject({
+      status: 403,
+    });
+
+    // Diego trying to register settlement for Karen -> 403
+    await expect(
+      registerPartnerSettlement(
+        {
+          partnerId: karenPartnerId,
+          amountClp: 5000,
+          paymentMethod: "EFECTIVO",
+        },
+        diegoUser
+      )
+    ).rejects.toMatchObject({ status: 403 });
+
+    // Diego trying to export profitability report -> 403
+    await expect(
+      buildReportDataset("profitability", diegoUser)
+    ).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("Escenario G: Concurrencia — dos o más ventas simultáneas de las últimas unidades disponibles jamás producen stock negativo ni dobles ventas", async () => {
+    // Allocate exactly 2 bags to Karen's dedicated location (currently 0)
+    const consList = await listPartners(adminUser);
+    const jointId = consList.jointConsignments[0].id;
+    await allocateJointConsignment(
+      {
+        consignmentId: jointId,
+        partnerId: karenPartnerId,
+        quantityUnits: 2,
+        notes: "Asignación de 2 últimas bolsas para prueba de concurrencia",
+      },
+      adminUser
+    );
+
+    // Fire 5 simultaneous sales each requesting 2 bags directly from Karen's dedicated location
+    const attempts = Array.from({ length: 5 }, (_, idx) =>
+      createSale(
+        {
+          saleType: "B2C",
+          channelCode: "VENTA_SOCIO",
+          partnerId: karenPartnerId,
+          sourceLocationId: karenUser.partnerLocationId,
+          customerName: `Comprador Concurrente ${idx + 1}`,
+          status: "CONFIRMADO",
+          paymentMethod: "TRANSFERENCIA",
+          items: [{ productId, lotId, quantityUnits: 2 }],
+        },
+        karenUser
+      )
+    );
+
+    const results = await Promise.allSettled(attempts);
+    const succeeded = results.filter((r) => r.status === "fulfilled");
+    const failed = results.filter((r) => r.status === "rejected");
+
+    expect(succeeded).toHaveLength(1);
+    expect(failed).toHaveLength(4);
+    for (const rej of failed) {
+      expect((rej as PromiseRejectedResult).reason).toBeInstanceOf(DomainError);
+      expect(((rej as PromiseRejectedResult).reason as DomainError).code).toBe(
+        "INSUFFICIENT_STOCK"
+      );
+    }
+
+    // Verify Karen's dedicated balance is exactly 0 (never negative) and ledger reconciles 100%
+    const karenDetail = await getPartnerDetail(karenPartnerId, adminUser);
+    expect(karenDetail.partner.availableUnits).toBe(0);
+    const summary = await getInventorySummary();
+    expect(summary.reconciliation.isReconciled).toBe(true);
+  });
+
+  it("Integridad complementaria: Pedidos pendientes vs ventas, muestras B2B sin venta, costos/IVA y reportes CSV/Excel", async () => {
+    // 1. Pending order reserves stock without counting as recognized sale, and cancel returns stock
+    const before = await getInventorySummary();
+    const pendingOrder = await createSale(
+      {
+        saleType: "B2C",
+        channelCode: "WHATSAPP",
+        customerName: "Pedido Pendiente Test",
+        status: "PENDIENTE",
+        items: [{ quantityUnits: 4 }],
+      },
+      adminUser
+    );
+    expect(pendingOrder.isRecognizedSale).toBe(false);
+
+    const duringReserve = await getInventorySummary();
+    expect(duringReserve.reserved.units).toBe(before.reserved.units + 4);
+    expect(duringReserve.warehouse.units).toBe(before.warehouse.units - 4);
+    expect(duringReserve.sold.units).toBe(before.sold.units);
+
+    await transitionSaleStatus(
+      pendingOrder.id,
+      { status: "CANCELADO", notes: "Cliente desistió" },
+      adminUser
+    );
+    const afterCancel = await getInventorySummary();
+    expect(afterCancel.reserved.units).toBe(before.reserved.units);
+    expect(afterCancel.warehouse.units).toBe(before.warehouse.units);
+    expect(afterCancel.reconciliation.isReconciled).toBe(true);
+
+    // 2. B2B CRM prospect + commercial sample (not counted as sale) + conversion
+    const prospect = await createCustomer(
+      {
+        customerType: "CAFETERIA",
+        commercialName: "Cafetería Bosque Sur",
+        rut: "77.555.444-2",
+        contactName: "Camila Rojas",
+        estimatedMonthlyKg: 12,
+      },
+      adminUser
+    );
+
+    const soldBeforeSample = (await getInventorySummary()).sold.units;
+    await registerCommercialSample(
+      {
+        customerId: prospect.id,
+        quantityUnits: 1,
+        feedback: "Entrega para calibración en espresso",
+      },
+      adminUser
+    );
+    expect((await getInventorySummary()).sold.units).toBe(soldBeforeSample);
+
+    // Convert prospect with a confirmed B2B sale
+    await createSale(
+      {
+        saleType: "B2B",
+        channelCode: "VENTA_B2B",
+        customerId: prospect.id,
+        status: "CONFIRMADO",
+        paymentMethod: "TRANSFERENCIA",
+        items: [{ quantityUnits: 4 }],
+      },
+      adminUser
+    );
+    const crmAfter = await listCustomers({ isB2B: true });
+    expect(crmAfter.sampleMetrics.convertedProspects).toBe(1);
+    expect(crmAfter.sampleMetrics.conversionRatePercent).toBe(100);
+
+    // 3. Real lot costs & operational expenses with IVA separation
+    await registerLotCost(
+      {
+        lotId,
+        category: "COMPRA_CAFE",
+        description: "Importación real primer lote",
+        amountClp: 3300000,
+        amountMode: "GROSS",
+        isPreliminary: false,
+      },
+      adminUser
+    );
+    await registerOperationalExpense(
+      {
+        category: "LOGISTICA_DESPACHO",
+        description: "Despachos bicimensajería",
+        amountClp: 11900,
+        amountMode: "GROSS",
+      },
+      adminUser
+    );
+
+    const fin = await getFinancialOverview(adminUser);
+    expect(fin.investment.usingPreliminaryEstimates).toBe(false);
+    expect(fin.investment.registeredLotCostsGrossClp).toBe(3300000);
+    expect(fin.marginsAndProfit.operationalExpensesNetClp).toBe(10000);
+    expect(fin.marginsAndProfit.operationalExpensesIvaClp).toBe(1900);
+
+    // 4. Idempotency prevents double deduction
+    const idemKey = "IDEM_TEST_MOV_001";
+    const m1 = await recordInventoryMovement(
+      {
+        movementType: "REGALO",
+        quantityUnits: 1,
+        fromLocationCode: "BODEGA_CENTRAL",
+        toLocationCode: "MUESTRAS_Y_REGALOS",
+        reason: "Regalo prueba idempotencia",
+        idempotencyKey: idemKey,
+      },
+      adminUser
+    );
+    const m2 = await recordInventoryMovement(
+      {
+        movementType: "REGALO",
+        quantityUnits: 1,
+        fromLocationCode: "BODEGA_CENTRAL",
+        toLocationCode: "MUESTRAS_Y_REGALOS",
+        reason: "Regalo prueba idempotencia",
+        idempotencyKey: idemKey,
+      },
+      adminUser
+    );
+    expect(m1.deduplicated).toBe(false);
+    expect(m2.deduplicated).toBe(true);
+    expect(m2.movementId).toBe(m1.movementId);
+
+    // 5. Dashboard metrics verification for ADMIN and SOCIO isolation
+    const adminDash = await getDashboardMetrics(adminUser, { period: "all" });
+    expect(adminDash.scope).toBe("GLOBAL");
+    expect(adminDash.kpis?.reconciled).toBe(true);
+    expect(adminDash.charts?.salesEvolution.length).toBeGreaterThanOrEqual(1);
+
+    const socioDash = await getDashboardMetrics(diegoUser, { period: "all" });
+    expect(socioDash.scope).toBe("PARTNER");
+    expect(socioDash.partnerDetail?.partner.id).toBe(diegoPartnerId);
+
+    // 6. CSV & Excel export verification
+    const report = await buildReportDataset("profitability", adminUser);
+    const csvBuf = datasetToCsv(report);
+    const xlsxBuf = await datasetToExcel(report);
+    expect(csvBuf.toString("utf8")).toContain("Margen Bruto");
+    expect(xlsxBuf.byteLength).toBeGreaterThan(1000);
+  });
+});

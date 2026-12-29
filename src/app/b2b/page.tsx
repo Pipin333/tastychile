@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Image from "next/image";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import BellaDurmienteBackground from "@/components/BellaDurmienteBackground";
 import { addB2BContact } from "@/app/actions";
+import { formatCLP } from "@/lib/money";
 
 export default function B2BPage() {
   const [contactStatus, setContactStatus] = useState<
@@ -13,34 +14,55 @@ export default function B2BPage() {
   >("idle");
   const [contactMessage, setContactMessage] = useState("");
   const [selectedTier, setSelectedTier] = useState("Caja 3 kg (12 × 250g)");
+  const [unitPrice, setUnitPrice] = useState(13990);
+  const [regularPrice, setRegularPrice] = useState(17990);
+  const [isPromo, setIsPromo] = useState(true);
+
+  useEffect(() => {
+    fetch("/api/public/catalog", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.product) {
+          setUnitPrice(data.product.effectivePriceClp);
+          setRegularPrice(data.product.regularPriceClp);
+          setIsPromo(Boolean(data.product.isPromoEffective));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const pctDiscount =
+    regularPrice > unitPrice
+      ? Math.round(((regularPrice - unitPrice) / regularPrice) * 100)
+      : 0;
 
   const volumeTable = [
     {
       tier: "Bolsa Individual (250g)",
       bags: "1 bolsa × 250g",
-      oldPrice: "$13.990",
-      price: "$11.500",
-      badge: "18% DCTO",
-      unitCost: "$11.500 por bolsa (Normal $13.990)",
+      oldPrice: formatCLP(regularPrice),
+      price: formatCLP(unitPrice),
+      badge: isPromo && pctDiscount > 0 ? `${pctDiscount}% PROMO` : "PRECIO ÚNICO",
+      unitCost: `${formatCLP(unitPrice)} por bolsa${isPromo ? ` (Normal ${formatCLP(regularPrice)})` : ""}`,
       useCase: "Para probar el café en tu máquina o cafetera antes de pedir por volumen",
     },
     {
       tier: "Pack 1 kg (4 × 250g)",
       bags: "4 bolsas × 250g",
-      oldPrice: "$55.960",
-      price: "$39.990",
-      badge: "28% DCTO",
-      unitCost: "$9.998 por bolsa (Ahorras $15.970)",
-      useCase: "Ideal para oficinas de 8 a 15 personas con envío gratis en Santiago",
+      oldPrice: formatCLP(regularPrice * 4),
+      price: formatCLP(unitPrice * 4),
+      badge: isPromo && pctDiscount > 0 ? `${pctDiscount}% PROMO` : "ENVÍO GRATIS",
+      unitCost: `${formatCLP(unitPrice)} por bolsa · Envío gratis en Santiago`,
+      useCase: "Ideal para oficinas de 8 a 15 personas con bolsas selladas de 250g",
     },
     {
       tier: "Caja 3 kg (12 × 250g)",
       bags: "12 bolsas × 250g",
-      oldPrice: "$167.880",
-      price: "$104.990",
-      badge: "37% DCTO",
-      unitCost: "$8.749 por bolsa (Ahorras $62.890)",
-      useCase: "Pensado para cafeterías, restaurantes, estudios y oficinas medianas",
+      oldPrice: formatCLP(regularPrice * 12),
+      price: formatCLP(unitPrice * 12),
+      badge: isPromo && pctDiscount > 0 ? `${pctDiscount}% PROMO` : "B2B",
+      unitCost: `${formatCLP(unitPrice)} por bolsa · Consultar convenios por volumen`,
+      useCase: "Pensado para cafeterías, restaurantes, hoteles y oficinas medianas",
     },
   ];
 

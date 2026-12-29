@@ -15,6 +15,11 @@ import {
   isKnownRuralRM,
 } from "@/lib/comunas-rm";
 
+import { getPublicProductOffering } from "@/lib/services/public-catalog";
+import { createSale } from "@/lib/services/sales";
+import { createCustomer } from "@/lib/services/crm";
+import { isDatabaseConfigured } from "@/lib/db";
+
 const ALLOWED_REGION = "Región Metropolitana de Santiago";
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
@@ -35,31 +40,26 @@ function sanitizeText(
     .slice(0, maxLength);
 }
 
-// Catalog focused exclusively on Marsellesa de Altura (87 Puntos SCA) in 250g format with volume tiers
-const MARSELLESA_CATALOG: Record<
-  string,
-  { name: string; price: number; detail: string }
-> = {
+// Bag count multiplier per storefront tier (single centralized unit price from pricing_policies)
+const TIER_BAGS: Record<string, { name: string; bags: number }> = {
   "marsellesa-250g": {
     name: "Marsellesa de Altura · 250g (1 bolsa)",
-    price: 11500,
-    detail: "1 bolsa de 250g con válvula desgasificadora (Precio normal $13.990)",
+    bags: 1,
   },
   "marsellesa-1kg": {
     name: "Marsellesa de Altura · Pack 1 kg (4 × 250g)",
-    price: 39990,
-    detail: "4 bolsas de 250g ($9.998 c/u · Precio normal $55.960)",
+    bags: 4,
   },
   "marsellesa-3kg": {
     name: "Marsellesa de Altura · Caja 3 kg (12 × 250g)",
-    price: 104990,
-    detail: "12 bolsas de 250g ($8.749 c/u · Precio normal $167.880)",
+    bags: 12,
   },
 };
 
 /**
- * Creates an order in "Mago de Oz" mode.
- * Sanitizes inputs, saves in database with parameterized queries, and sends instant email via Resend.
+ * Creates an order in "Mago de Oz" mode synced with centralized pricing and ERP pending orders.
+ * Sanitizes inputs, reserves stock in ERP (PENDIENTE status), preserves legacy orders table,
+ * and sends instant email via Resend.
  */
 export async function createWizardOfOzOrder(payload: {
   name: string;
@@ -133,25 +133,37 @@ export async function createWizardOfOzOrder(payload: {
   }
 
   try {
+    const offering = await getPublicProductOffering();
+    const unitPrice = offering.effectivePriceClp;
+    const regularUnitPrice = offering.regularPriceClp;
+
     let subtotal = 0;
+    const erpSaleItems: Array<{ quantityUnits: number; grind: string }> = [];
 
     const validatedItems: OrderItem[] = items.map((item) => {
-      const product =
-        MARSELLESA_CATALOG[item.id] || MARSELLESA_CATALOG["marsellesa-250g"];
+      const tier = TIER_BAGS[item.id] || TIER_BAGS["marsellesa-250g"];
       const qty = Math.min(50, Math.max(1, Math.floor(Number(item.quantity) || 1)));
-      subtotal += product.price * qty;
+      const tierPrice = unitPrice * tier.bags;
+      const tierRegularPrice = regularUnitPrice * tier.bags;
+      subtotal += tierPrice * qty;
+
+      const cleanGrind = sanitizeText(item.grind, 60) || "Grano Entero";
+      erpSaleItems.push({
+        quantityUnits: tier.bags * qty,
+        grind: cleanGrind,
+      });
 
       return {
         id: sanitizeText(item.id, 40),
-        name: product.name,
-        price: product.price,
+        name: tier.name,
+        price: tierPrice,
         quantity: qty,
-        grind: sanitizeText(item.grind, 60) || "Grano Entero",
-        detail: product.detail,
+        grind: cleanGrind,
+        detail: `${tier.bags} ${tier.bags === 1 ? "bolsa" : "bolsas"} de 250g ($${unitPrice.toLocaleString("es-CL")} c/u${offering.isPromoEffective ? ` · Normal $${tierRegularPrice.toLocaleString("es-CL")}` : ""})`,
       };
     });
 
-    // Despacho sin costo sobre $39.990 CLP en las 35 comunas del Gran Santiago urbano, o $3.900 CLP tarifa plana
+    // Despacho sin costo sobre 4 bolsas (1 kg) o $39.990 CLP en Gran Santiago urbano
     const shipping = subtotal >= 39990 ? 0 : 3900;
     const total = subtotal + shipping;
 
@@ -172,68 +184,66 @@ export async function createWizardOfOzOrder(payload: {
       notes: cleanNotes,
     };
 
-    try {
-      const serializedItems = JSON.stringify(validatedItems);
-      await sql`
-        CREATE TABLE IF NOT EXISTS orders (
-          id SERIAL PRIMARY KEY,
-          order_number VARCHAR(50) UNIQUE NOT NULL,
-          customer_name VARCHAR(255) NOT NULL,
-          customer_email VARCHAR(255) NOT NULL,
-          customer_phone VARCHAR(100),
-          customer_address TEXT,
-          customer_city VARCHAR(100),
-          customer_region VARCHAR(100),
-          items JSONB,
-          subtotal INT,
-          shipping INT,
-          total INT,
-          status VARCHAR(50) DEFAULT 'mago_de_oz_pending',
-          notes TEXT,
-          source VARCHAR(50) DEFAULT 'marsellesa_order',
-          created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-        );
-      `;
+    if (isDatabaseConfigured()) {
+      try {
+        const serializedItems = JSON.stringify(validatedItems);
+        await sql`
+          INSERT INTO orders (
+            order_number,
+            customer_name,
+            customer_email,
+            customer_phone,
+            customer_address,
+            customer_city,
+            customer_region,
+            items,
+            subtotal,
+            shipping,
+            total,
+            status,
+            notes,
+            source
+          )
+          VALUES (
+            ${orderNumber},
+            ${orderData.customer_name},
+            ${orderData.customer_email},
+            ${orderData.customer_phone},
+            ${orderData.customer_address},
+            ${orderData.customer_city},
+            ${orderData.customer_region},
+            ${serializedItems},
+            ${subtotal},
+            ${shipping},
+            ${total},
+            'mago_de_oz_pending',
+            ${orderData.notes || ""},
+            'marsellesa_order'
+          );
+        `;
 
-      await sql`
-        INSERT INTO orders (
-          order_number,
-          customer_name,
-          customer_email,
-          customer_phone,
-          customer_address,
-          customer_city,
-          customer_region,
-          items,
-          subtotal,
-          shipping,
-          total,
-          status,
-          notes,
-          source
-        )
-        VALUES (
-          ${orderNumber},
-          ${orderData.customer_name},
-          ${orderData.customer_email},
-          ${orderData.customer_phone},
-          ${orderData.customer_address},
-          ${orderData.customer_city},
-          ${orderData.customer_region},
-          ${serializedItems},
-          ${subtotal},
-          ${shipping},
-          ${total},
-          'mago_de_oz_pending',
-          ${orderData.notes || ""},
-          'marsellesa_order'
+        // Also register in unified ERP sales table as PENDIENTE (reserves warehouse stock without recognizing revenue yet)
+        await createSale(
+          {
+            saleType: "B2C",
+            channelCode: "TIENDA_WEB",
+            customerName: cleanName,
+            status: "PENDIENTE",
+            paymentMethod: "POR_DEFINIR",
+            shippingClp: shipping,
+            notes: `${cleanAddress}, ${canonicalComuna}. Tel: ${cleanPhone}. Email: ${cleanEmail}${cleanNotes ? ` | ${cleanNotes}` : ""}`,
+            idempotencyKey: `WEB_ORDER_${orderNumber}`,
+            legacyOrderNumber: orderNumber,
+            items: erpSaleItems,
+          },
+          null
         );
-      `;
-    } catch (dbError) {
-      console.warn(
-        "[DB orders] Continuando con envío de correo en modo Mago de Oz:",
-        dbError
-      );
+      } catch (dbError) {
+        console.warn(
+          "[DB orders] Continuando con envío de correo en modo Mago de Oz:",
+          dbError
+        );
+      }
     }
 
     const internalEmailRes = await sendOrderNotification(orderData);
@@ -301,25 +311,27 @@ export async function addB2BContact(formData: FormData) {
       .filter(Boolean)
       .join(" | ");
 
-    try {
-      await sql`
-        CREATE TABLE IF NOT EXISTS b2b_contacts (
-          id SERIAL PRIMARY KEY,
-          name VARCHAR(255) NOT NULL,
-          company VARCHAR(255) NOT NULL,
-          email VARCHAR(255) NOT NULL,
-          phone VARCHAR(100),
-          message TEXT,
-          created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    if (isDatabaseConfigured()) {
+      try {
+        await sql`
+          INSERT INTO b2b_contacts (name, company, email, phone, message)
+          VALUES (${name}, ${company}, ${email}, ${phone}, ${composedMessage});
+        `;
+        await createCustomer(
+          {
+            customerType: "CAFETERIA",
+            commercialName: company,
+            contactName: name,
+            email,
+            phone: phone || null,
+            pipelineStage: "PROSPECTO",
+            observations: composedMessage || null,
+          },
+          null
         );
-      `;
-
-      await sql`
-        INSERT INTO b2b_contacts (name, company, email, phone, message)
-        VALUES (${name}, ${company}, ${email}, ${phone}, ${composedMessage});
-      `;
-    } catch (dbErr) {
-      console.warn("[DB b2b_contacts] Fallback sin DB:", dbErr);
+      } catch (dbErr) {
+        console.warn("[DB b2b_contacts] Fallback sin DB:", dbErr);
+      }
     }
 
     const internalB2BRes = await sendB2BNotification({

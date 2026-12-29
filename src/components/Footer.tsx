@@ -62,7 +62,20 @@ export default function Footer() {
             <ul className="space-y-2 text-sm">
               <li>
                 <span className="block font-mono text-[11px] uppercase text-[#A9BFA8]">
-                  Escríbenos
+                  WhatsApp
+                </span>
+                <a
+                  href="https://wa.me/56997997447?text=Hola%20Selva%20Alta%20Roasters"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#FAF6F0] hover:text-[#F5DEB3] transition-colors font-mono text-xs sm:text-sm underline underline-offset-4"
+                >
+                  +569 97997447
+                </a>
+              </li>
+              <li>
+                <span className="block font-mono text-[11px] uppercase text-[#A9BFA8]">
+                  Escríbenos · selvaalta.cl
                 </span>
                 <a
                   href="mailto:comercial@selvaalta.cl?subject=Consulta%20Selva%20Alta%20Roasters"
@@ -102,6 +115,15 @@ export default function Footer() {
               className="hover:text-[#FAF6F0] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF6F0] rounded"
             >
               Términos
+            </Link>
+            <span className="text-[#2D6A4F]" aria-hidden="true">
+              /
+            </span>
+            <Link
+              href="/admin"
+              className="hover:text-[#FAF6F0] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF6F0] rounded"
+            >
+              Gestión
             </Link>
           </div>
         </div>

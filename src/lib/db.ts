@@ -1,38 +1,148 @@
-import { neon } from '@neondatabase/serverless';
+import { Pool, PoolClient, QueryResult, QueryResultRow } from "pg";
 
-const dbUrl = 
-  process.env.DATABASE_URL || 
-  process.env.POSTGRES_URL || 
-  process.env.TASTY_DATABASE_URL || 
-  process.env.TASTY_POSTGRES_URL;
+function getDatabaseUrl(): string | undefined {
+  return (
+    process.env.DATABASE_URL ||
+    process.env.POSTGRES_URL ||
+    process.env.TASTY_DATABASE_URL ||
+    process.env.TASTY_POSTGRES_URL
+  );
+}
 
-type NeonClient = ReturnType<typeof neon>;
-let sqlClient: NeonClient | null = null;
+const globalForPg = globalThis as unknown as {
+  __selvaAltaPgPool?: Pool;
+  __selvaAltaPgUrl?: string;
+};
 
-if (dbUrl) {
-  try {
-    sqlClient = neon(dbUrl);
-  } catch (err) {
-    console.warn('[DB] Error initializing Neon DB client. Fallback to mock DB mode.', err);
+/**
+ * Returns a singleton PostgreSQL connection pool supporting both local/Docker
+ * PostgreSQL and cloud providers (Neon / Vercel Postgres with SSL).
+ */
+export function getPool(): Pool | null {
+  const dbUrl = getDatabaseUrl();
+  if (!dbUrl) {
+    return null;
   }
-} else {
-  console.warn('[DB] No DATABASE_URL found. Running in Mago de Oz (simulated) storage mode.');
+
+  if (globalForPg.__selvaAltaPgPool && globalForPg.__selvaAltaPgUrl === dbUrl) {
+    return globalForPg.__selvaAltaPgPool;
+  }
+
+  const requiresSsl =
+    dbUrl.includes("sslmode=require") ||
+    dbUrl.includes("neon.tech") ||
+    dbUrl.includes("supabase.co") ||
+    process.env.PGSSLMODE === "require";
+
+  const pool = new Pool({
+    connectionString: dbUrl,
+    max: Number(process.env.DB_POOL_MAX || 15),
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+    ssl: requiresSsl ? { rejectUnauthorized: false } : undefined,
+  });
+
+  pool.on("error", (err) => {
+    console.error("[DB Pool] Unexpected idle client error:", err);
+  });
+
+  globalForPg.__selvaAltaPgPool = pool;
+  globalForPg.__selvaAltaPgUrl = dbUrl;
+  return pool;
+}
+
+export function isDatabaseConfigured(): boolean {
+  return Boolean(getDatabaseUrl());
 }
 
 /**
- * Executes a SQL query if DB is available, or logs safely in Mago de Oz mode.
+ * Requires an active PostgreSQL pool or throws a clear operational error.
  */
-export async function queryDatabase(strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown> {
-  if (sqlClient) {
+export function requirePool(): Pool {
+  const pool = getPool();
+  if (!pool) {
+    throw new Error(
+      "DATABASE_URL no está configurada. Configure PostgreSQL en .env.local para operar el sistema."
+    );
+  }
+  return pool;
+}
+
+/**
+ * Executes a parameterized query against the pool or an active transaction client.
+ */
+export async function query<T extends QueryResultRow = QueryResultRow>(
+  text: string,
+  params: unknown[] = [],
+  client?: PoolClient
+): Promise<QueryResult<T>> {
+  const executor = client ?? requirePool();
+  return executor.query<T>(text, params);
+}
+
+/**
+ * Executes a callback inside an ACID PostgreSQL transaction (BEGIN / COMMIT / ROLLBACK).
+ */
+export async function withTransaction<T>(
+  fn: (client: PoolClient) => Promise<T>,
+  isolationLevel: "READ COMMITTED" | "SERIALIZABLE" = "READ COMMITTED"
+): Promise<T> {
+  const pool = requirePool();
+  const client = await pool.connect();
+  try {
+    await client.query(`BEGIN ISOLATION LEVEL ${isolationLevel}`);
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
     try {
-      return await sqlClient(strings, ...values);
-    } catch (error) {
-      console.warn('[DB] SQL execution error, continuing in Mago de Oz mode:', error);
-      return [];
+      await client.query("ROLLBACK");
+    } catch (rollbackError) {
+      console.error("[DB] Rollback failed:", rollbackError);
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Closes the global connection pool (useful for CLI scripts and test teardown).
+ */
+export async function closePool(): Promise<void> {
+  if (globalForPg.__selvaAltaPgPool) {
+    await globalForPg.__selvaAltaPgPool.end();
+    globalForPg.__selvaAltaPgPool = undefined;
+    globalForPg.__selvaAltaPgUrl = undefined;
+  }
+}
+
+/**
+ * Backwards-compatible tagged template helper used by existing Mago de Oz Server Actions.
+ * Converts tagged template expressions into parameterized PostgreSQL queries ($1, $2, ...).
+ */
+export async function queryDatabase(
+  strings: TemplateStringsArray,
+  ...values: unknown[]
+): Promise<QueryResultRow[]> {
+  const pool = getPool();
+  if (!pool) {
+    console.warn(
+      "[DB] No DATABASE_URL found. Running legacy Server Action in Mago de Oz simulated mode."
+    );
+    return [];
+  }
+
+  let text = "";
+  for (let i = 0; i < strings.length; i++) {
+    text += strings[i];
+    if (i < values.length) {
+      text += `$${i + 1}`;
     }
   }
-  // Fallback mock
-  return [];
+
+  const res = await pool.query(text, values);
+  return res.rows;
 }
 
 export const sql = queryDatabase;

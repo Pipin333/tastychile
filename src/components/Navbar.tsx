@@ -68,10 +68,12 @@ export default function Navbar() {
 
           <div className="flex items-center gap-3 flex-shrink-0">
             <a
-              href="mailto:comercial@selvaalta.cl?subject=Consulta%20Selva%20Alta%20Roasters"
+              href="https://wa.me/56997997447?text=Hola%20Selva%20Alta%20Roasters"
+              target="_blank"
+              rel="noopener noreferrer"
               className="hidden sm:inline-flex items-center justify-center bg-[#9E2A2B] hover:bg-[#7D2021] text-white font-semibold text-xs sm:text-sm px-4 py-2 rounded-md transition-colors duration-150 whitespace-nowrap flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#143326]"
             >
-              Hablemos
+              WhatsApp
             </a>
 
             <button
