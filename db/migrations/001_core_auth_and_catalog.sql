@@ -3,7 +3,12 @@
 -- Compatible with existing legacy tables (orders, b2b_contacts, waitlist)
 -- =============================================================================
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+DO $$
+BEGIN
+  CREATE EXTENSION IF NOT EXISTS pgcrypto;
+EXCEPTION
+  WHEN insufficient_privilege THEN NULL;
+END $$;
 
 -- 1. Legacy tables preserved for full backwards compatibility
 CREATE TABLE IF NOT EXISTS orders (

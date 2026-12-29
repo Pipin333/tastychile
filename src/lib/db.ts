@@ -1,12 +1,23 @@
 import { Pool, PoolClient, QueryResult, QueryResultRow } from "pg";
+import { DomainError } from "./domain-errors";
 
 function getDatabaseUrl(): string | undefined {
-  return (
-    process.env.DATABASE_URL ||
-    process.env.POSTGRES_URL ||
-    process.env.TASTY_DATABASE_URL ||
-    process.env.TASTY_POSTGRES_URL
-  );
+  const candidates = [
+    process.env.DATABASE_URL,
+    process.env.POSTGRES_URL,
+    process.env.TASTY_DATABASE_URL,
+    process.env.TASTY_POSTGRES_URL,
+    process.env.NEON_DATABASE_URL,
+    process.env.DATABASE_URL_UNPOOLED,
+    process.env.POSTGRES_URL_NON_POOLING,
+    process.env.TASTY_POSTGRES_URL_NON_POOLING,
+  ];
+  for (const val of candidates) {
+    if (val && val.trim().length > 0) {
+      return val.trim();
+    }
+  }
+  return undefined;
 }
 
 const globalForPg = globalThis as unknown as {
@@ -32,11 +43,12 @@ export function getPool(): Pool | null {
     dbUrl.includes("sslmode=require") ||
     dbUrl.includes("neon.tech") ||
     dbUrl.includes("supabase.co") ||
+    dbUrl.includes("vercel-storage.com") ||
     process.env.PGSSLMODE === "require";
 
   const pool = new Pool({
     connectionString: dbUrl,
-    max: Number(process.env.DB_POOL_MAX || 15),
+    max: Number(process.env.DB_POOL_MAX || 10),
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
     ssl: requiresSsl ? { rejectUnauthorized: false } : undefined,
@@ -61,8 +73,10 @@ export function isDatabaseConfigured(): boolean {
 export function requirePool(): Pool {
   const pool = getPool();
   if (!pool) {
-    throw new Error(
-      "DATABASE_URL no está configurada. Configure PostgreSQL en .env.local para operar el sistema."
+    throw new DomainError(
+      "Base de datos PostgreSQL no configurada. Define DATABASE_URL (o conecta Neon/Postgres en Vercel) y redespliega.",
+      503,
+      "DATABASE_NOT_CONFIGURED"
     );
   }
   return pool;

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { requirePool } from "./db";
+import { BUNDLED_MIGRATIONS } from "./migrations-bundled";
 
 export interface AppliedMigration {
   version: string;
@@ -10,8 +11,26 @@ export interface AppliedMigration {
 
 const MIGRATIONS_DIR = path.join(process.cwd(), "db", "migrations");
 
+function loadMigrations(): Array<{ version: string; name: string; sql: string }> {
+  if (fs.existsSync(MIGRATIONS_DIR)) {
+    const files = fs
+      .readdirSync(MIGRATIONS_DIR)
+      .filter((f) => f.endsWith(".sql"))
+      .sort();
+    if (files.length > 0) {
+      return files.map((file) => ({
+        version: file.split("_")[0] || file,
+        name: file,
+        sql: fs.readFileSync(path.join(MIGRATIONS_DIR, file), "utf8"),
+      }));
+    }
+  }
+  // Serverless / Vercel fallback when db/migrations is outside the traced bundle
+  return BUNDLED_MIGRATIONS;
+}
+
 /**
- * Runs all pending versioned SQL migrations in db/migrations/ inside per-file transactions.
+ * Runs all pending versioned SQL migrations inside per-file transactions.
  */
 export async function runMigrations(): Promise<{
   applied: string[];
@@ -34,41 +53,29 @@ export async function runMigrations(): Promise<{
     );
     const appliedSet = new Set(existingRes.rows.map((r) => r.version));
 
-    if (!fs.existsSync(MIGRATIONS_DIR)) {
-      throw new Error(`Migrations directory not found: ${MIGRATIONS_DIR}`);
-    }
-
-    const files = fs
-      .readdirSync(MIGRATIONS_DIR)
-      .filter((f) => f.endsWith(".sql"))
-      .sort();
-
+    const migrations = loadMigrations();
     const newlyApplied: string[] = [];
     const alreadyApplied: string[] = [];
 
-    for (const file of files) {
-      const version = file.split("_")[0] || file;
-      if (appliedSet.has(version)) {
-        alreadyApplied.push(file);
+    for (const mig of migrations) {
+      if (appliedSet.has(mig.version)) {
+        alreadyApplied.push(mig.name);
         continue;
       }
 
-      const fullPath = path.join(MIGRATIONS_DIR, file);
-      const sqlContent = fs.readFileSync(fullPath, "utf8");
-
       await client.query("BEGIN");
       try {
-        await client.query(sqlContent);
+        await client.query(mig.sql);
         await client.query(
           "INSERT INTO schema_migrations (version, name) VALUES ($1, $2)",
-          [version, file]
+          [mig.version, mig.name]
         );
         await client.query("COMMIT");
-        newlyApplied.push(file);
+        newlyApplied.push(mig.name);
       } catch (err) {
         await client.query("ROLLBACK");
         throw new Error(
-          `Migration ${file} failed: ${err instanceof Error ? err.message : String(err)}`
+          `Migration ${mig.name} failed: ${err instanceof Error ? err.message : String(err)}`
         );
       }
     }

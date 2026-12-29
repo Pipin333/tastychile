@@ -96,6 +96,22 @@ export function handleApiError(error: unknown): NextResponse {
         { status: 409 }
       );
     }
+    if (
+      pgErr.code === "28P01" ||
+      pgErr.code === "28000" ||
+      pgErr.code === "ECONNREFUSED" ||
+      pgErr.code === "ENOTFOUND" ||
+      pgErr.code === "ETIMEDOUT" ||
+      pgErr.code === "3D000"
+    ) {
+      return NextResponse.json(
+        {
+          error: `No se pudo conectar con la base de datos PostgreSQL (${pgErr.code}). Verifica DATABASE_URL y SSL en Vercel Environment Variables.`,
+          code: "DATABASE_CONNECTION_ERROR",
+        },
+        { status: 503 }
+      );
+    }
   }
 
   console.error("[API Error]", error);
