@@ -12,6 +12,7 @@ const createUserSchema = z.object({
   phone: z.string().max(50).nullable().optional(),
   canRegisterSettlements: z.boolean().optional(),
   linkPartnerId: z.string().uuid().nullable().optional(),
+  createPartnerProfile: z.boolean().optional(),
 });
 
 export async function GET(request: NextRequest) {

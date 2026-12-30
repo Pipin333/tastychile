@@ -354,7 +354,7 @@ export default function SalesClient({
               <input
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
-                placeholder="Ej: María Pérez / Cafetería Sur"
+                placeholder="Ej: Cliente particular o nombre comercial"
                 className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3 py-2 text-xs"
               />
             </div>

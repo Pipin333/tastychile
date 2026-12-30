@@ -4,12 +4,14 @@ import { seedInitialOperations } from "../scripts/seed";
 import type { SessionUser } from "@/lib/auth";
 import { getInventorySummary, recordInventoryMovement } from "@/lib/services/inventory";
 import {
+  createPartner,
   deliverConsignment,
   allocateJointConsignment,
   getPartnerDetail,
   listPartners,
   registerPartnerSettlement,
 } from "@/lib/services/partners";
+import { createUserAccount, updateUserAccount } from "@/lib/services/users";
 import { createSale, listSales, transitionSaleStatus } from "@/lib/services/sales";
 import {
   getActivePricing,
@@ -575,5 +577,156 @@ describe("Selva Alta Roasters ERP — Pruebas de Aceptación (Escenarios A–G)"
     const xlsxBuf = await datasetToExcel(report);
     expect(csvBuf.toString("utf8")).toContain("Margen Bruto");
     expect(xlsxBuf.byteLength).toBeGreaterThan(1000);
+  });
+
+  it("Escenario H: Creación de socios desde usuarios existentes, alta directa, vinculación bidireccional y protección de roles", async () => {
+    // 1. Create an unlinked SOCIO user first, then create a partner from that existing user
+    const existingSocioAccount = await createUserAccount(
+      {
+        email: "nuevo.socio@selvaalta.cl",
+        name: "Socio Nuevo",
+        password: "TestNewSocioPassword1!",
+        role: "SOCIO",
+        phone: "+56911112222",
+        canRegisterSettlements: true,
+      },
+      adminUser
+    );
+    expect(existingSocioAccount.partnerId).toBeNull();
+
+    // Non-ADMIN cannot create a partner
+    await expect(
+      createPartner({ userId: existingSocioAccount.id }, diegoUser)
+    ).rejects.toMatchObject({ status: 403, code: "FORBIDDEN" });
+
+    const createdFromUser = await createPartner(
+      {
+        userId: existingSocioAccount.id,
+        notes: "Alta desde usuario existente",
+      },
+      adminUser
+    );
+    expect(createdFromUser.userId).toBe(existingSocioAccount.id);
+    expect(createdFromUser.name).toBe("Socio Nuevo");
+    expect(createdFromUser.email).toBe("nuevo.socio@selvaalta.cl");
+    expect(createdFromUser.locationCode).toBe("SOCIO_SOCIO_NUEVO");
+
+    // Duplicate partner creation for same user must fail with 409
+    await expect(
+      createPartner({ userId: existingSocioAccount.id }, adminUser)
+    ).rejects.toMatchObject({
+      status: 409,
+      code: "USER_ALREADY_LINKED_TO_PARTNER",
+    });
+
+    // Newly created partner can receive consignment, sell, and remains isolated from Diego
+    await deliverConsignment(
+      {
+        partnerId: createdFromUser.id,
+        quantityUnits: 4,
+        reason: "Consignación prueba nuevo socio",
+      },
+      adminUser
+    );
+    const newSocioSession: SessionUser = {
+      id: existingSocioAccount.id,
+      email: existingSocioAccount.email,
+      name: "Socio Nuevo",
+      role: "SOCIO",
+      phone: "+56911112222",
+      isActive: true,
+      canRegisterSettlements: true,
+      partnerId: createdFromUser.id,
+      partnerLocationId: createdFromUser.locationId,
+    };
+
+    const newSocioDetail = await getPartnerDetail(
+      createdFromUser.id,
+      newSocioSession
+    );
+    expect(newSocioDetail.partner.availableUnits).toBe(4);
+
+    // New socio cannot access Diego's partner detail
+    await expect(
+      getPartnerDetail(diegoPartnerId, newSocioSession)
+    ).rejects.toMatchObject({ status: 403, code: "FORBIDDEN_PARTNER_ACCESS" });
+
+    // 2. Creating a partner from an ADMIN user MUST preserve ADMIN role (never downgrade!)
+    const adminAsPartner = await createPartner(
+      {
+        userId: adminUser.id,
+        name: "Felipe",
+      },
+      adminUser
+    );
+    expect(adminAsPartner.userId).toBe(adminUser.id);
+    expect(adminAsPartner.linkedUserRole).toBe("ADMIN");
+    const adminRoleRow = await query<{ role: string }>(
+      "SELECT role FROM users WHERE id = $1",
+      [adminUser.id]
+    );
+    expect(adminRoleRow.rows[0].role).toBe("ADMIN");
+
+    // 3. Creating a standalone partner (without user) and linking an existing user afterwards
+    const standalonePartner = await createPartner(
+      {
+        name: "Socio Independiente",
+        phone: "+56933334444",
+      },
+      adminUser
+    );
+    expect(standalonePartner.userId).toBeNull();
+
+    const unlinkedUser = await createUserAccount(
+      {
+        email: "independiente@selvaalta.cl",
+        name: "Cuenta Independiente",
+        password: "TestIndependentPass1!",
+        role: "SOCIO",
+        canRegisterSettlements: true,
+      },
+      adminUser
+    );
+
+    // Trying to steal an already-linked partner must fail with 409
+    await expect(
+      updateUserAccount(
+        unlinkedUser.id,
+        { linkPartnerId: createdFromUser.id },
+        adminUser
+      )
+    ).rejects.toMatchObject({ status: 409, code: "PARTNER_ALREADY_LINKED" });
+
+    // Linking to the unlinked standalone partner succeeds and backfills email
+    await updateUserAccount(
+      unlinkedUser.id,
+      { linkPartnerId: standalonePartner.id },
+      adminUser
+    );
+    const listAfterLink = await listPartners(adminUser);
+    const linkedRow = listAfterLink.partners.find(
+      (p) => p.id === standalonePartner.id
+    );
+    expect(linkedRow?.userId).toBe(unlinkedUser.id);
+    expect(linkedRow?.linkedUserEmail).toBe("independiente@selvaalta.cl");
+
+    // 4. Creating a SOCIO user with createPartnerProfile: true creates both atomically
+    const atomicUser = await createUserAccount(
+      {
+        email: "atomico@selvaalta.cl",
+        name: "Socio Atómico",
+        password: "TestAtomicPassword1!",
+        role: "SOCIO",
+        canRegisterSettlements: true,
+        createPartnerProfile: true,
+      },
+      adminUser
+    );
+    expect(atomicUser.partnerId).toBeTruthy();
+    expect(atomicUser.partnerName).toBe("Socio Atómico");
+
+    // Final ledger reconciliation check remains 100%
+    const summaryAfter = await getInventorySummary();
+    expect(summaryAfter.reconciliation.isReconciled).toBe(true);
   });
 });

@@ -7,7 +7,19 @@ import type {
   ConsignmentRecordDTO,
   SettlementRecordDTO,
 } from "@/lib/services/partners";
-import { Download } from "lucide-react";
+import { Download, UserPlus, Link2 } from "lucide-react";
+
+interface AdminUserOption {
+  id: string;
+  email: string;
+  name: string;
+  role: "ADMIN" | "SOCIO" | "OPERADOR";
+  phone: string | null;
+  isActive: boolean;
+  canRegisterSettlements: boolean;
+  partnerId: string | null;
+  partnerName: string | null;
+}
 
 export default function PartnersClient({
   userRole,
@@ -21,9 +33,24 @@ export default function PartnersClient({
   const [partners, setPartners] = useState<PartnerCardDTO[]>([]);
   const [jointConsignments, setJointConsignments] = useState<ConsignmentRecordDTO[]>([]);
   const [settlements, setSettlements] = useState<SettlementRecordDTO[]>([]);
+  const [users, setUsers] = useState<AdminUserOption[]>([]);
   const [totalUnits, setTotalUnits] = useState(0);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  // Create partner form (ADMIN) — from existing user OR standalone
+  const [showCreatePartner, setShowCreatePartner] = useState(false);
+  const [createMode, setCreateMode] = useState<"from_user" | "standalone">("from_user");
+  const [selectedUserId, setSelectedUserId] = useState("");
+  const [newPartnerName, setNewPartnerName] = useState("");
+  const [newPartnerEmail, setNewPartnerEmail] = useState("");
+  const [newPartnerPhone, setNewPartnerPhone] = useState("");
+  const [newPartnerNotes, setNewPartnerNotes] = useState("");
+  const [promoteOperatorToSocio, setPromoteOperatorToSocio] = useState(false);
+  const [newPartnerCanSettle, setNewPartnerCanSettle] = useState(true);
+  const [creatingPartner, setCreatingPartner] = useState(false);
+  const [linkingPartnerId, setLinkingPartnerId] = useState<string | null>(null);
+  const [cardUserSelection, setCardUserSelection] = useState<Record<string, string>>({});
 
   // Deliver consignment form (ADMIN)
   const [deliveryMode, setDeliveryMode] = useState<"individual" | "joint">("individual");
@@ -45,13 +72,38 @@ export default function PartnersClient({
   const [settRef, setSettRef] = useState("");
   const [settNotes, setSettNotes] = useState("");
 
+  const availableUsers = users.filter((u) => !u.partnerId);
+  const selectedUser = availableUsers.find((u) => u.id === selectedUserId) || null;
+
+  const applySelectedUser = useCallback((u: AdminUserOption | null) => {
+    if (!u) {
+      setSelectedUserId("");
+      setNewPartnerName("");
+      setNewPartnerEmail("");
+      setNewPartnerPhone("");
+      setPromoteOperatorToSocio(false);
+      setNewPartnerCanSettle(true);
+      return;
+    }
+    setSelectedUserId(u.id);
+    setNewPartnerName(u.name);
+    setNewPartnerEmail(u.email);
+    setNewPartnerPhone(u.phone || "");
+    setPromoteOperatorToSocio(false);
+    setNewPartnerCanSettle(u.canRegisterSettlements);
+  }, []);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [pRes, sRes] = await Promise.all([
+      const requests: Promise<Response>[] = [
         fetch("/api/admin/partners", { cache: "no-store" }),
         fetch("/api/admin/settlements", { cache: "no-store" }),
-      ]);
+      ];
+      if (userRole === "ADMIN") {
+        requests.push(fetch("/api/admin/users", { cache: "no-store" }));
+      }
+      const [pRes, sRes, uRes] = await Promise.all(requests);
       const pJson = await pRes.json();
       const sJson = await sRes.json();
       if (pRes.ok) {
@@ -70,10 +122,15 @@ export default function PartnersClient({
       if (sRes.ok) {
         setSettlements(sJson.settlements || []);
       }
+      if (uRes && uRes.ok) {
+        const uJson = await uRes.json();
+        const loadedUsers: AdminUserOption[] = uJson.users || [];
+        setUsers(loadedUsers);
+      }
     } finally {
       setLoading(false);
     }
-  }, [allocConsId, deliveryPartnerId, userPartnerId]);
+  }, [allocConsId, deliveryPartnerId, userPartnerId, userRole]);
 
   useEffect(() => {
     let cancelled = false;
@@ -84,6 +141,110 @@ export default function PartnersClient({
       cancelled = true;
     };
   }, [loadData]);
+
+  const handleOpenCreatePartner = () => {
+    const nextOpen = !showCreatePartner;
+    setShowCreatePartner(nextOpen);
+    if (nextOpen) {
+      if (availableUsers.length > 0) {
+        setCreateMode("from_user");
+        applySelectedUser(availableUsers[0]);
+      } else {
+        setCreateMode("standalone");
+        applySelectedUser(null);
+      }
+      setNewPartnerNotes("");
+    }
+  };
+
+  const handleCreatePartner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMsg(null);
+    setCreatingPartner(true);
+    try {
+      const payload =
+        createMode === "from_user"
+          ? {
+              userId: selectedUserId,
+              name: newPartnerName.trim() || undefined,
+              email: newPartnerEmail.trim() || null,
+              phone: newPartnerPhone.trim() || null,
+              notes: newPartnerNotes.trim() || null,
+              promoteOperatorToSocio:
+                selectedUser?.role === "OPERADOR" ? promoteOperatorToSocio : false,
+              canRegisterSettlements:
+                selectedUser?.role === "SOCIO" ||
+                (selectedUser?.role === "OPERADOR" && promoteOperatorToSocio)
+                  ? newPartnerCanSettle
+                  : undefined,
+            }
+          : {
+              name: newPartnerName.trim(),
+              email: newPartnerEmail.trim() || null,
+              phone: newPartnerPhone.trim() || null,
+              notes: newPartnerNotes.trim() || null,
+            };
+
+      const res = await fetch("/api/admin/partners", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Error creando socio.");
+
+      setMsg({
+        type: "ok",
+        text: `Socio "${json.name}" creado correctamente con ubicación de consignación ${json.locationCode}${
+          json.userId ? " y vinculado al usuario existente." : "."
+        }`,
+      });
+      setShowCreatePartner(false);
+      applySelectedUser(null);
+      setNewPartnerNotes("");
+      await loadData();
+    } catch (err) {
+      setMsg({
+        type: "err",
+        text: err instanceof Error ? err.message : "Error inesperado.",
+      });
+    } finally {
+      setCreatingPartner(false);
+    }
+  };
+
+  const handleLinkUserToPartner = async (partnerId: string, partnerName: string) => {
+    const uid = cardUserSelection[partnerId];
+    if (!uid) return;
+    setMsg(null);
+    setLinkingPartnerId(partnerId);
+    try {
+      const res = await fetch(`/api/admin/users/${uid}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ linkPartnerId: partnerId }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Error vinculando usuario.");
+      setMsg({
+        type: "ok",
+        text: `Usuario vinculado correctamente a la ficha de socio "${partnerName}".`,
+      });
+      setCardUserSelection((prev) => {
+        const next = { ...prev };
+        delete next[partnerId];
+        return next;
+      });
+      await loadData();
+    } catch (err) {
+      setMsg({
+        type: "err",
+        text: err instanceof Error ? err.message : "Error inesperado.",
+      });
+    } finally {
+      setLinkingPartnerId(null);
+    }
+  };
 
   const handleDeliver = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -200,7 +361,7 @@ export default function PartnersClient({
             Socios Comercializadores ({totalUnits} bolsas · {formatKg(totalUnits * 0.25)} en consignación)
           </h1>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <a
             href="/api/admin/reports/export?type=partners_inventory&format=xlsx"
             className="inline-flex items-center gap-1.5 bg-[#FFFDF9] hover:bg-[#F3ECE1] border border-[#DFD3C3] text-[#143326] text-xs font-semibold px-3.5 py-2 rounded-lg"
@@ -215,6 +376,16 @@ export default function PartnersClient({
             <Download className="w-3.5 h-3.5" />
             Rendiciones CSV
           </a>
+          {userRole === "ADMIN" && (
+            <button
+              type="button"
+              onClick={handleOpenCreatePartner}
+              className="inline-flex items-center gap-1.5 bg-[#143326] hover:bg-[#1E4D38] text-[#FAF6F0] text-xs font-semibold px-3.5 py-2 rounded-lg"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              {showCreatePartner ? "Cerrar" : "+ Nuevo Socio"}
+            </button>
+          )}
         </div>
       </div>
 
@@ -230,6 +401,196 @@ export default function PartnersClient({
         </div>
       )}
 
+      {/* Create Partner Form (ADMIN) */}
+      {userRole === "ADMIN" && showCreatePartner && (
+        <section className="bg-[#FFFDF9] border border-[#143326]/30 rounded-2xl p-5 space-y-4 shadow-xs">
+          <div>
+            <span className="font-mono text-[10px] uppercase tracking-widest text-[#9E2A2B] font-bold">
+              Alta de Socio Comercializador
+            </span>
+            <h2 className="text-base font-bold text-[#143326]">
+              Crear Ficha de Socio y Ubicación de Consignación
+            </h2>
+            <p className="text-xs text-[#6E5D4F]">
+              Puedes crear un socio directamente a partir de un usuario existente (quedará vinculado automáticamente) o dar de alta una nueva ficha sin cuenta de usuario todavía.
+            </p>
+          </div>
+
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setCreateMode("from_user");
+                if (!selectedUserId && availableUsers[0]) {
+                  applySelectedUser(availableUsers[0]);
+                }
+              }}
+              className={`flex-1 py-2 text-xs font-semibold rounded-lg border ${
+                createMode === "from_user"
+                  ? "bg-[#143326] text-[#FAF6F0] border-[#143326]"
+                  : "bg-[#FAF6F0] text-[#4A3F35] border-[#DFD3C3]"
+              }`}
+            >
+              Desde usuario existente ({availableUsers.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCreateMode("standalone");
+                applySelectedUser(null);
+              }}
+              className={`flex-1 py-2 text-xs font-semibold rounded-lg border ${
+                createMode === "standalone"
+                  ? "bg-[#143326] text-[#FAF6F0] border-[#143326]"
+                  : "bg-[#FAF6F0] text-[#4A3F35] border-[#DFD3C3]"
+              }`}
+            >
+              Nueva ficha (sin usuario aún)
+            </button>
+          </div>
+
+          {createMode === "from_user" && availableUsers.length === 0 ? (
+            <div className="bg-[#FAF6F0] border border-[#DFD3C3] rounded-xl p-4 text-xs text-[#4A3F35] space-y-2">
+              <p className="font-semibold text-[#143326]">
+                Todos los usuarios registrados ya tienen una ficha de socio vinculada.
+              </p>
+              <p>
+                Puedes crear primero el usuario en <strong>Precios y Seguridad</strong> o cambiar a la pestaña <strong>Nueva ficha (sin usuario aún)</strong>.
+              </p>
+            </div>
+          ) : (
+            <form onSubmit={handleCreatePartner} className="space-y-3">
+              {createMode === "from_user" && (
+                <div>
+                  <label className="block text-xs font-semibold text-[#2A1B12] mb-1">
+                    Seleccionar usuario existente *
+                  </label>
+                  <select
+                    required
+                    value={selectedUserId}
+                    onChange={(e) => {
+                      const found = availableUsers.find((u) => u.id === e.target.value) || null;
+                      applySelectedUser(found);
+                    }}
+                    className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3 py-2 text-xs"
+                  >
+                    <option value="">Elegir usuario...</option>
+                    {availableUsers.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} — {u.email} ({u.role}{u.isActive ? "" : " · INACTIVO"})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#2A1B12] mb-1">
+                    Nombre en ficha de socio *
+                  </label>
+                  <input
+                    required
+                    minLength={2}
+                    value={newPartnerName}
+                    onChange={(e) => setNewPartnerName(e.target.value)}
+                    placeholder="Nombre del socio"
+                    className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#2A1B12] mb-1">
+                    Correo de contacto
+                  </label>
+                  <input
+                    type="email"
+                    value={newPartnerEmail}
+                    onChange={(e) => setNewPartnerEmail(e.target.value)}
+                    placeholder="correo@selvaalta.cl"
+                    className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#2A1B12] mb-1">
+                    Teléfono (opcional)
+                  </label>
+                  <input
+                    value={newPartnerPhone}
+                    onChange={(e) => setNewPartnerPhone(e.target.value)}
+                    placeholder="+569 ..."
+                    className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#2A1B12] mb-1">
+                  Observaciones (opcional)
+                </label>
+                <input
+                  value={newPartnerNotes}
+                  onChange={(e) => setNewPartnerNotes(e.target.value)}
+                  placeholder="Ej: Comercialización zona oriente / socio fundador"
+                  className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
+
+              {createMode === "from_user" && selectedUser && (
+                <div className="bg-[#FAF6F0] border border-[#DFD3C3] rounded-xl p-3 text-xs space-y-2">
+                  {selectedUser.role === "ADMIN" && (
+                    <p className="text-[#143326]">
+                      <strong>Rol protegido:</strong> esta cuenta conservará su rol{" "}
+                      <span className="font-mono font-bold">ADMIN</span> y además quedará habilitada como socio comercializador con su propia ubicación de consignación.
+                    </p>
+                  )}
+                  {selectedUser.role === "OPERADOR" && (
+                    <label className="flex items-center gap-2 text-[#2A1B12] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={promoteOperatorToSocio}
+                        onChange={(e) => setPromoteOperatorToSocio(e.target.checked)}
+                      />
+                      <span>
+                        Cambiar rol de <strong className="font-mono">OPERADOR</strong> a{" "}
+                        <strong className="font-mono">SOCIO</strong> (habilita acceso individual en /admin/socios)
+                      </span>
+                    </label>
+                  )}
+                  {(selectedUser.role === "SOCIO" ||
+                    (selectedUser.role === "OPERADOR" && promoteOperatorToSocio)) && (
+                    <label className="flex items-center gap-2 text-[#2A1B12] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newPartnerCanSettle}
+                        onChange={(e) => setNewPartnerCanSettle(e.target.checked)}
+                      />
+                      <span>Autorizar registro directo de rendiciones para este usuario</span>
+                    </label>
+                  )}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreatePartner(false)}
+                  className="bg-[#FAF6F0] hover:bg-[#F3ECE1] border border-[#DFD3C3] text-[#4A3F35] text-xs font-semibold px-4 py-2 rounded-lg"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingPartner || (createMode === "from_user" && !selectedUserId)}
+                  className="bg-[#143326] hover:bg-[#1E4D38] disabled:opacity-50 text-[#FAF6F0] text-xs font-semibold px-4 py-2 rounded-lg"
+                >
+                  {creatingPartner ? "Creando socio..." : "Crear Socio y Ubicación"}
+                </button>
+              </div>
+            </form>
+          )}
+        </section>
+      )}
+
       {/* Partner Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {loading && partners.length === 0 ? (
@@ -240,14 +601,25 @@ export default function PartnersClient({
               key={p.id}
               className="bg-[#FFFDF9] border border-[#DFD3C3] rounded-2xl p-5 space-y-4 shadow-xs"
             >
-              <div className="flex items-start justify-between">
+              <div className="flex items-start justify-between gap-2">
                 <div>
                   <h2 className="text-lg font-bold text-[#143326]">{p.name}</h2>
                   <p className="text-xs text-[#6E5D4F]">
                     {p.email || "Sin correo"} {p.phone ? `· ${p.phone}` : ""}
                   </p>
+                  <div className="mt-1">
+                    {p.userId ? (
+                      <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold px-2 py-0.5 rounded bg-[#1E4D38]/10 text-[#143326] border border-[#1E4D38]/25">
+                        Cuenta vinculada: {p.linkedUserEmail || "activa"} ({p.linkedUserRole || "SOCIO"})
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center font-mono text-[10px] px-2 py-0.5 rounded bg-[#F3ECE1] text-[#6E5D4F] border border-[#DFD3C3]">
+                        Sin cuenta de usuario vinculada
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <span className="font-mono text-[11px] font-semibold px-2.5 py-1 rounded bg-[#F3ECE1] text-[#143326] border border-[#DFD3C3]">
+                <span className="font-mono text-[11px] font-semibold px-2.5 py-1 rounded bg-[#F3ECE1] text-[#143326] border border-[#DFD3C3] whitespace-nowrap">
                   {p.availableUnits} bolsas ({formatKg(p.availableKg)})
                 </span>
               </div>
@@ -297,6 +669,37 @@ export default function PartnersClient({
                   </span>
                 </div>
               </div>
+
+              {userRole === "ADMIN" && !p.userId && availableUsers.length > 0 && (
+                <div className="pt-3 border-t border-[#DFD3C3]/70 flex items-center gap-2">
+                  <select
+                    value={cardUserSelection[p.id] || ""}
+                    onChange={(e) =>
+                      setCardUserSelection((prev) => ({
+                        ...prev,
+                        [p.id]: e.target.value,
+                      }))
+                    }
+                    className="flex-1 bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-2.5 py-1.5 text-[11px]"
+                  >
+                    <option value="">Vincular a usuario existente...</option>
+                    {availableUsers.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} ({u.email} · {u.role})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!cardUserSelection[p.id] || linkingPartnerId === p.id}
+                    onClick={() => handleLinkUserToPartner(p.id, p.name)}
+                    className="inline-flex items-center gap-1 bg-[#143326] hover:bg-[#1E4D38] disabled:opacity-40 text-[#FAF6F0] text-[11px] font-semibold px-3 py-1.5 rounded-lg whitespace-nowrap"
+                  >
+                    <Link2 className="w-3 h-3" />
+                    {linkingPartnerId === p.id ? "Vinculando..." : "Vincular"}
+                  </button>
+                </div>
+              )}
             </article>
           ))
         )}

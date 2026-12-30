@@ -302,21 +302,21 @@ export default function InventoryClient({ userRole }: { userRole: string }) {
                 <tbody className="divide-y divide-[#DFD3C3]/60">
                   {summary.locations.map((loc) => (
                     <tr key={loc.locationId}>
-                      <td className="py-2.5 pr-3">
-                        <span className="font-semibold text-[#143326] block">
+                      <td className="py-2.5 pr-3 max-w-[240px]">
+                        <span className="font-semibold text-[#143326] block leading-snug">
                           {loc.name}
                         </span>
-                        <span className="font-mono text-[10px] text-[#6E5D4F]">
+                        <span className="font-mono text-[10px] text-[#6E5D4F] break-all block">
                           {loc.code}
                         </span>
                       </td>
-                      <td className="py-2.5 pr-3 font-mono text-[11px] text-[#4A3F35]">
+                      <td className="py-2.5 pr-3 font-mono text-[10px] text-[#4A3F35]">
                         {loc.locationType}
                       </td>
-                      <td className="py-2.5 pr-3 text-right font-mono font-bold text-[#2A1B12]">
+                      <td className="py-2.5 pr-3 text-right font-mono font-bold text-[#2A1B12] whitespace-nowrap">
                         {loc.units}
                       </td>
-                      <td className="py-2.5 text-right font-mono text-[#143326]">
+                      <td className="py-2.5 text-right font-mono text-[#143326] whitespace-nowrap">
                         {formatKg(loc.weightKg)}
                       </td>
                     </tr>

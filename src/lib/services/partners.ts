@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
+import type { PoolClient } from "pg";
 import { query, withTransaction } from "@/lib/db";
-import { logAudit, type SessionUser } from "@/lib/auth";
+import { logAudit, type SessionUser, type UserRole } from "@/lib/auth";
 import { DomainError } from "@/lib/domain-errors";
 import { roundMoney, unitsToKg } from "@/lib/money";
 import {
@@ -17,6 +18,8 @@ function generateCode(prefix: string): string {
 export interface PartnerCardDTO {
   id: string;
   userId: string | null;
+  linkedUserEmail: string | null;
+  linkedUserRole: UserRole | null;
   name: string;
   email: string | null;
   phone: string | null;
@@ -92,6 +95,8 @@ export async function listPartners(actor: SessionUser): Promise<{
   const res = await query<{
     id: string;
     user_id: string | null;
+    linked_user_email: string | null;
+    linked_user_role: UserRole | null;
     name: string;
     email: string | null;
     phone: string | null;
@@ -110,6 +115,8 @@ export async function listPartners(actor: SessionUser): Promise<{
     `SELECT
        p.id,
        p.user_id,
+       u.email AS linked_user_email,
+       u.role AS linked_user_role,
        p.name,
        p.email,
        p.phone,
@@ -158,6 +165,7 @@ export async function listPartners(actor: SessionUser): Promise<{
            AND ps.status = 'CONFIRMADA'
        ), 0) AS settled_clp
      FROM partners p
+     LEFT JOIN users u ON u.id = p.user_id
      LEFT JOIN inventory_locations il ON il.id = p.location_id
      WHERE ($1::uuid IS NULL OR p.id = $1::uuid)
      ORDER BY p.name ASC`,
@@ -289,6 +297,8 @@ export async function listPartners(actor: SessionUser): Promise<{
     return {
       id: r.id,
       userId: r.user_id,
+      linkedUserEmail: r.linked_user_email,
+      linkedUserRole: r.linked_user_role,
       name: r.name,
       email: r.email,
       phone: r.phone,
@@ -1014,3 +1024,249 @@ export async function returnPartnerInventory(
     };
   });
 }
+
+export interface CreatePartnerInput {
+  userId?: string | null;
+  name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  notes?: string | null;
+  promoteOperatorToSocio?: boolean;
+  canRegisterSettlements?: boolean;
+}
+
+export interface CreatedPartnerDTO {
+  id: string;
+  userId: string | null;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  notes: string | null;
+  locationId: string;
+  locationCode: string;
+  linkedUserRole: UserRole | null;
+}
+
+async function generateUniquePartnerLocationCode(
+  partnerName: string,
+  client: PoolClient
+): Promise<string> {
+  const slug = partnerName
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 40);
+
+  const baseCode = `SOCIO_${slug || "COMERCIAL"}`;
+
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const candidate = attempt === 0 ? baseCode : `${baseCode}_${attempt + 1}`;
+    const existing = await query<{ id: string }>(
+      "SELECT id FROM inventory_locations WHERE code = $1 LIMIT 1",
+      [candidate],
+      client
+    );
+    if (!existing.rows[0]) {
+      return candidate;
+    }
+  }
+
+  return `${baseCode}_${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+}
+
+/**
+ * Transactional helper that creates a partner ficha + dedicated PARTNER_CONSIGNMENT
+ * inventory location, optionally linked to an existing user account.
+ * Never downgrades an ADMIN account when linking an admin user as a partner.
+ */
+export async function createPartnerInTx(
+  input: CreatePartnerInput,
+  actor: SessionUser,
+  client: PoolClient
+): Promise<CreatedPartnerDTO> {
+  if (actor.role !== "ADMIN") {
+    throw new DomainError(
+      "Solo un administrador puede crear fichas de socios comercializadores.",
+      403,
+      "FORBIDDEN"
+    );
+  }
+
+  let resolvedUserId: string | null = input.userId ?? null;
+  let resolvedName = input.name?.trim() || "";
+  let resolvedEmail: string | null =
+    input.email !== undefined ? input.email?.trim() || null : null;
+  let resolvedPhone: string | null =
+    input.phone !== undefined ? input.phone?.trim() || null : null;
+  let linkedUserRole: UserRole | null = null;
+  let promotedToSocio = false;
+
+  if (resolvedUserId) {
+    const uRes = await query<{
+      id: string;
+      email: string;
+      name: string;
+      role: UserRole;
+      phone: string | null;
+      is_active: boolean;
+      can_register_settlements: boolean;
+    }>(
+      `SELECT id, email, name, role, phone, is_active, can_register_settlements
+       FROM users
+       WHERE id = $1
+       FOR UPDATE`,
+      [resolvedUserId],
+      client
+    );
+    const existingUser = uRes.rows[0];
+    if (!existingUser) {
+      throw new DomainError(
+        "El usuario seleccionado no existe.",
+        404,
+        "USER_NOT_FOUND"
+      );
+    }
+
+    const dupRes = await query<{ id: string; name: string }>(
+      "SELECT id, name FROM partners WHERE user_id = $1 LIMIT 1",
+      [resolvedUserId],
+      client
+    );
+    if (dupRes.rows[0]) {
+      throw new DomainError(
+        `El usuario ${existingUser.name} ya está vinculado a la ficha de socio "${dupRes.rows[0].name}".`,
+        409,
+        "USER_ALREADY_LINKED_TO_PARTNER"
+      );
+    }
+
+    if (!resolvedName) resolvedName = existingUser.name.trim();
+    if (input.email === undefined) resolvedEmail = existingUser.email;
+    if (input.phone === undefined) resolvedPhone = existingUser.phone;
+    linkedUserRole = existingUser.role;
+
+    // Never downgrade an ADMIN account; only optionally promote OPERADOR -> SOCIO
+    if (existingUser.role === "OPERADOR" && input.promoteOperatorToSocio) {
+      const nextCanSettle =
+        input.canRegisterSettlements !== undefined
+          ? Boolean(input.canRegisterSettlements)
+          : true;
+      await query(
+        `UPDATE users
+         SET role = 'SOCIO',
+             can_register_settlements = $1,
+             updated_at = NOW()
+         WHERE id = $2`,
+        [nextCanSettle, existingUser.id],
+        client
+      );
+      linkedUserRole = "SOCIO";
+      promotedToSocio = true;
+    } else if (
+      existingUser.role === "SOCIO" &&
+      input.canRegisterSettlements !== undefined
+    ) {
+      await query(
+        `UPDATE users
+         SET can_register_settlements = $1,
+             updated_at = NOW()
+         WHERE id = $2`,
+        [Boolean(input.canRegisterSettlements), existingUser.id],
+        client
+      );
+    }
+  } else {
+    resolvedUserId = null;
+  }
+
+  if (resolvedName.length < 2) {
+    throw new DomainError(
+      "Debes ingresar un nombre válido (al menos 2 caracteres) para el socio.",
+      400,
+      "INVALID_PARTNER_NAME"
+    );
+  }
+
+  const resolvedNotes =
+    input.notes?.trim() || "Socio comercializador de Selva Alta Roasters.";
+  const locationCode = await generateUniquePartnerLocationCode(
+    resolvedName,
+    client
+  );
+
+  const locRes = await query<{ id: string }>(
+    `INSERT INTO inventory_locations (code, name, location_type, is_shared_pool)
+     VALUES ($1, $2, 'PARTNER_CONSIGNMENT', FALSE)
+     RETURNING id`,
+    [locationCode, `Consignación Socio: ${resolvedName}`],
+    client
+  );
+  const locationId = locRes.rows[0].id;
+
+  const partnerRes = await query<{ id: string }>(
+    `INSERT INTO partners (user_id, name, email, phone, notes, location_id)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id`,
+    [
+      resolvedUserId,
+      resolvedName,
+      resolvedEmail,
+      resolvedPhone,
+      resolvedNotes,
+      locationId,
+    ],
+    client
+  );
+  const partnerId = partnerRes.rows[0].id;
+
+  await query(
+    "UPDATE inventory_locations SET partner_id = $1 WHERE id = $2",
+    [partnerId, locationId],
+    client
+  );
+
+  await logAudit(
+    {
+      user: actor,
+      action: "PARTNER_CREATE",
+      entityType: "PARTNER",
+      entityId: partnerId,
+      afterData: {
+        name: resolvedName,
+        email: resolvedEmail,
+        phone: resolvedPhone,
+        userId: resolvedUserId,
+        locationCode,
+        linkedUserRole,
+        promotedToSocio,
+      },
+    },
+    client
+  );
+
+  return {
+    id: partnerId,
+    userId: resolvedUserId,
+    name: resolvedName,
+    email: resolvedEmail,
+    phone: resolvedPhone,
+    notes: resolvedNotes,
+    locationId,
+    locationCode,
+    linkedUserRole,
+  };
+}
+
+/**
+ * Creates a new partner ficha and dedicated consignment inventory location,
+ * either from an existing user account or as a standalone partner profile.
+ */
+export async function createPartner(
+  input: CreatePartnerInput,
+  actor: SessionUser
+): Promise<CreatedPartnerDTO> {
+  return withTransaction((client) => createPartnerInTx(input, actor, client));
+}
+

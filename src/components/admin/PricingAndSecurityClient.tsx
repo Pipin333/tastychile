@@ -15,6 +15,7 @@ export default function PricingAndSecurityClient() {
       role: string;
       isActive: boolean;
       canRegisterSettlements: boolean;
+      partnerId: string | null;
       partnerName: string | null;
     }>
   >([]);
@@ -32,6 +33,7 @@ export default function PricingAndSecurityClient() {
     }>
   >([]);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
 
   // Pricing form
   const [regularPrice, setRegularPrice] = useState("17990");
@@ -46,8 +48,10 @@ export default function PricingAndSecurityClient() {
   const [uName, setUName] = useState("");
   const [uPass, setUPass] = useState("");
   const [uRole, setURole] = useState<"ADMIN" | "SOCIO" | "OPERADOR">("SOCIO");
-  const [uLinkPartnerId, setULinkPartnerId] = useState("");
+  const [uLinkPartnerId, setULinkPartnerId] = useState("__CREATE_NEW__");
   const [uCanSettle, setUCanSettle] = useState(true);
+
+  const unlinkedPartners = partners.filter((pt) => !pt.userId);
 
   const loadAll = useCallback(async () => {
     const [pRes, uRes, aRes, ptRes] = await Promise.all([
@@ -125,6 +129,13 @@ export default function PricingAndSecurityClient() {
     e.preventDefault();
     setMsg(null);
     try {
+      const createNewPartner =
+        uRole === "SOCIO" && uLinkPartnerId === "__CREATE_NEW__";
+      const linkExistingId =
+        uRole === "SOCIO" && uLinkPartnerId && uLinkPartnerId !== "__CREATE_NEW__"
+          ? uLinkPartnerId
+          : null;
+
       const res = await fetch("/api/admin/users", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -134,22 +145,84 @@ export default function PricingAndSecurityClient() {
           password: uPass,
           role: uRole,
           canRegisterSettlements: uRole === "ADMIN" ? true : uRole === "SOCIO" ? uCanSettle : false,
-          linkPartnerId: uRole === "SOCIO" && uLinkPartnerId ? uLinkPartnerId : null,
+          linkPartnerId: linkExistingId,
+          createPartnerProfile: createNewPartner,
         }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Error creando usuario.");
-      setMsg({ type: "ok", text: `Usuario ${json.email} (${json.role}) creado correctamente.` });
+      setMsg({
+        type: "ok",
+        text: `Usuario ${json.email} (${json.role}) creado correctamente${
+          json.partnerName ? ` y vinculado a la ficha de socio "${json.partnerName}".` : "."
+        }`,
+      });
       setUEmail("");
       setUName("");
       setUPass("");
-      setULinkPartnerId("");
+      setULinkPartnerId("__CREATE_NEW__");
       await loadAll();
     } catch (err) {
       setMsg({
         type: "err",
         text: err instanceof Error ? err.message : "Error inesperado.",
       });
+    }
+  };
+
+  const handleCreatePartnerFromUser = async (userId: string, userName: string) => {
+    setMsg(null);
+    setBusyUserId(userId);
+    try {
+      const res = await fetch("/api/admin/partners", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Error creando ficha de socio.");
+      setMsg({
+        type: "ok",
+        text: `Ficha de socio "${json.name}" creada a partir de ${userName} (ubicación ${json.locationCode}). Ya puedes asignarle café en Socios y Consignación.`,
+      });
+      await loadAll();
+    } catch (err) {
+      setMsg({
+        type: "err",
+        text: err instanceof Error ? err.message : "Error inesperado.",
+      });
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleLinkUserToExistingPartner = async (
+    userId: string,
+    partnerId: string
+  ) => {
+    if (!partnerId) return;
+    setMsg(null);
+    setBusyUserId(userId);
+    try {
+      const res = await fetch(`/api/admin/users/${userId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ linkPartnerId: partnerId }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Error vinculando ficha de socio.");
+      setMsg({
+        type: "ok",
+        text: "Usuario vinculado correctamente a la ficha de socio seleccionada.",
+      });
+      await loadAll();
+    } catch (err) {
+      setMsg({
+        type: "err",
+        text: err instanceof Error ? err.message : "Error inesperado.",
+      });
+    } finally {
+      setBusyUserId(null);
     }
   };
 
@@ -369,7 +442,7 @@ export default function PricingAndSecurityClient() {
             </h2>
             <p className="text-xs text-[#6E5D4F]">
               Desde esta cuenta maestra puedes habilitar accesos para socios
-              (Diego, Karen), operadores o nuevos administradores.
+              comercializadores, operadores o nuevos administradores.
             </p>
           </div>
           <form onSubmit={handleCreateUser} className="space-y-3">
@@ -379,7 +452,7 @@ export default function PricingAndSecurityClient() {
                 required
                 value={uName}
                 onChange={(e) => setUName(e.target.value)}
-                placeholder="Ej: Diego / Karen"
+                placeholder="Nombre completo del usuario"
                 className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3 py-2 text-xs"
               />
             </div>
@@ -428,17 +501,25 @@ export default function PricingAndSecurityClient() {
               <div className="space-y-2.5 bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg p-3">
                 <div>
                   <label className="block text-xs font-semibold text-[#143326] mb-1">
-                    Vincular a ficha de socio
+                    Ficha de socio comercializador
                   </label>
                   <select
                     value={uLinkPartnerId}
                     onChange={(e) => setULinkPartnerId(e.target.value)}
                     className="w-full bg-[#FFFDF9] border border-[#DFD3C3] rounded-lg px-2.5 py-2 text-xs"
                   >
-                    <option value="">Seleccionar socio (Diego / Karen)...</option>
+                    <option value="__CREATE_NEW__">
+                      + Crear nueva ficha de socio automáticamente
+                    </option>
+                    <option value="">Sin vincular por ahora</option>
                     {partners.map((pt) => (
-                      <option key={pt.id} value={pt.id}>
-                        {pt.name} {pt.userId ? "(ya vinculado)" : "(disponible)"}
+                      <option
+                        key={pt.id}
+                        value={pt.id}
+                        disabled={Boolean(pt.userId)}
+                      >
+                        Vincular a: {pt.name}{" "}
+                        {pt.userId ? "(ya vinculado)" : "(disponible)"}
                       </option>
                     ))}
                   </select>
@@ -464,9 +545,14 @@ export default function PricingAndSecurityClient() {
         </section>
 
         <section className="lg:col-span-7 bg-[#FFFDF9] border border-[#DFD3C3] rounded-2xl p-5 space-y-3">
-          <h2 className="text-base font-bold text-[#143326]">
-            Usuarios y Roles ({users.length})
-          </h2>
+          <div>
+            <h2 className="text-base font-bold text-[#143326]">
+              Usuarios y Roles ({users.length})
+            </h2>
+            <p className="text-xs text-[#6E5D4F]">
+              Puedes crear una ficha de socio a partir de cualquier usuario existente o vincularlo a una ficha disponible.
+            </p>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
@@ -474,7 +560,7 @@ export default function PricingAndSecurityClient() {
                   <th className="py-2 pr-3">Nombre</th>
                   <th className="py-2 pr-3">Correo</th>
                   <th className="py-2 pr-3">Rol</th>
-                  <th className="py-2 pr-3">Socio</th>
+                  <th className="py-2 pr-3">Ficha de Socio</th>
                   <th className="py-2 text-right">Estado</th>
                 </tr>
               </thead>
@@ -490,7 +576,42 @@ export default function PricingAndSecurityClient() {
                         {u.role}
                       </span>
                     </td>
-                    <td className="py-2 pr-3 text-[#6E5D4F]">{u.partnerName || "-"}</td>
+                    <td className="py-2 pr-3">
+                      {u.partnerName ? (
+                        <span className="inline-block font-semibold text-[11px] text-[#143326] bg-[#1E4D38]/10 border border-[#1E4D38]/25 px-2 py-0.5 rounded">
+                          {u.partnerName}
+                        </span>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busyUserId === u.id}
+                            onClick={() => handleCreatePartnerFromUser(u.id, u.name)}
+                            className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded bg-[#143326] hover:bg-[#1E4D38] disabled:opacity-40 text-[#FAF6F0] whitespace-nowrap"
+                          >
+                            {busyUserId === u.id ? "Creando..." : "+ Crear socio"}
+                          </button>
+                          {unlinkedPartners.length > 0 && (
+                            <select
+                              aria-label={`Vincular ficha de socio a ${u.name}`}
+                              disabled={busyUserId === u.id}
+                              value=""
+                              onChange={(e) =>
+                                handleLinkUserToExistingPartner(u.id, e.target.value)
+                              }
+                              className="bg-[#FAF6F0] border border-[#DFD3C3] rounded px-1.5 py-0.5 text-[10px] text-[#4A3F35]"
+                            >
+                              <option value="">Vincular a...</option>
+                              {unlinkedPartners.map((pt) => (
+                                <option key={pt.id} value={pt.id}>
+                                  {pt.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      )}
+                    </td>
                     <td className="py-2 text-right">
                       <button
                         type="button"

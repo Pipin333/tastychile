@@ -1,6 +1,7 @@
 import { query, withTransaction } from "@/lib/db";
 import { hashPassword, logAudit, type SessionUser, type UserRole } from "@/lib/auth";
 import { DomainError } from "@/lib/domain-errors";
+import { createPartnerInTx } from "./partners";
 
 export async function listUsers(actor: SessionUser) {
   if (actor.role !== "ADMIN") {
@@ -53,6 +54,7 @@ export async function createUserAccount(
     phone?: string | null;
     canRegisterSettlements?: boolean;
     linkPartnerId?: string | null;
+    createPartnerProfile?: boolean;
   },
   actor: SessionUser
 ) {
@@ -72,30 +74,84 @@ export async function createUserAccount(
     );
   }
 
+  if (input.linkPartnerId && input.createPartnerProfile) {
+    throw new DomainError(
+      "Elige vincular una ficha de socio existente o crear una nueva, pero no ambas a la vez.",
+      400,
+      "CONFLICTING_PARTNER_OPTIONS"
+    );
+  }
+
   return withTransaction(async (client) => {
     const email = input.email.trim().toLowerCase();
+    const cleanName = input.name.trim();
+    const cleanPhone = input.phone?.trim() || null;
+
     const res = await query<{ id: string }>(
       `INSERT INTO users (email, name, password_hash, role, phone, can_register_settlements)
        VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING id`,
       [
         email,
-        input.name.trim(),
+        cleanName,
         hashPassword(input.password),
         input.role,
-        input.phone?.trim() || null,
+        cleanPhone,
         Boolean(input.canRegisterSettlements),
       ],
       client
     );
     const userId = res.rows[0].id;
 
-    if (input.role === "SOCIO" && input.linkPartnerId) {
-      await query(
-        "UPDATE partners SET user_id = $1, updated_at = NOW() WHERE id = $2",
-        [userId, input.linkPartnerId],
+    let linkedPartnerId: string | null = null;
+    let linkedPartnerName: string | null = null;
+
+    if (input.linkPartnerId) {
+      const pRes = await query<{ id: string; name: string; user_id: string | null }>(
+        "SELECT id, name, user_id FROM partners WHERE id = $1 FOR UPDATE",
+        [input.linkPartnerId],
         client
       );
+      const partner = pRes.rows[0];
+      if (!partner) {
+        throw new DomainError(
+          "La ficha de socio seleccionada no existe.",
+          404,
+          "PARTNER_NOT_FOUND"
+        );
+      }
+      if (partner.user_id && partner.user_id !== userId) {
+        throw new DomainError(
+          `La ficha de socio "${partner.name}" ya está vinculada a otro usuario.`,
+          409,
+          "PARTNER_ALREADY_LINKED"
+        );
+      }
+      await query(
+        `UPDATE partners
+         SET user_id = $1,
+             email = COALESCE(email, $2),
+             phone = COALESCE(phone, $3),
+             updated_at = NOW()
+         WHERE id = $4`,
+        [userId, email, cleanPhone, partner.id],
+        client
+      );
+      linkedPartnerId = partner.id;
+      linkedPartnerName = partner.name;
+    } else if (input.createPartnerProfile) {
+      const createdPartner = await createPartnerInTx(
+        {
+          userId,
+          name: cleanName,
+          email,
+          phone: cleanPhone,
+        },
+        actor,
+        client
+      );
+      linkedPartnerId = createdPartner.id;
+      linkedPartnerName = createdPartner.name;
     }
 
     await logAudit(
@@ -106,15 +162,23 @@ export async function createUserAccount(
         entityId: userId,
         afterData: {
           email,
-          name: input.name.trim(),
+          name: cleanName,
           role: input.role,
           canRegisterSettlements: Boolean(input.canRegisterSettlements),
+          linkedPartnerId,
+          createPartnerProfile: Boolean(input.createPartnerProfile),
         },
       },
       client
     );
 
-    return { id: userId, email, role: input.role };
+    return {
+      id: userId,
+      email,
+      role: input.role,
+      partnerId: linkedPartnerId,
+      partnerName: linkedPartnerName,
+    };
   });
 }
 
@@ -155,6 +219,20 @@ export async function updateUserAccount(
   }
 
   return withTransaction(async (client) => {
+    const existingRes = await query<{
+      id: string;
+      email: string;
+      phone: string | null;
+    }>(
+      "SELECT id, email, phone FROM users WHERE id = $1 FOR UPDATE",
+      [targetUserId],
+      client
+    );
+    const existingUser = existingRes.rows[0];
+    if (!existingUser) {
+      throw new DomainError("Usuario no encontrado.", 404, "USER_NOT_FOUND");
+    }
+
     const fields: string[] = [];
     const values: unknown[] = [];
 
@@ -184,6 +262,29 @@ export async function updateUserAccount(
     }
 
     if (input.linkPartnerId !== undefined) {
+      if (input.linkPartnerId) {
+        const pRes = await query<{ id: string; name: string; user_id: string | null }>(
+          "SELECT id, name, user_id FROM partners WHERE id = $1 FOR UPDATE",
+          [input.linkPartnerId],
+          client
+        );
+        const targetPartner = pRes.rows[0];
+        if (!targetPartner) {
+          throw new DomainError(
+            "La ficha de socio seleccionada no existe.",
+            404,
+            "PARTNER_NOT_FOUND"
+          );
+        }
+        if (targetPartner.user_id && targetPartner.user_id !== targetUserId) {
+          throw new DomainError(
+            `La ficha de socio "${targetPartner.name}" ya está vinculada a otro usuario.`,
+            409,
+            "PARTNER_ALREADY_LINKED"
+          );
+        }
+      }
+
       await query(
         "UPDATE partners SET user_id = NULL, updated_at = NOW() WHERE user_id = $1",
         [targetUserId],
@@ -191,8 +292,13 @@ export async function updateUserAccount(
       );
       if (input.linkPartnerId) {
         await query(
-          "UPDATE partners SET user_id = $1, updated_at = NOW() WHERE id = $2",
-          [targetUserId, input.linkPartnerId],
+          `UPDATE partners
+           SET user_id = $1,
+               email = COALESCE(email, $2),
+               phone = COALESCE(phone, $3),
+               updated_at = NOW()
+           WHERE id = $4`,
+          [targetUserId, existingUser.email, existingUser.phone, input.linkPartnerId],
           client
         );
       }
