@@ -19,6 +19,7 @@ import { getPublicProductOffering } from "@/lib/services/public-catalog";
 import { createSale } from "@/lib/services/sales";
 import { createCustomer } from "@/lib/services/crm";
 import { isDatabaseConfigured } from "@/lib/db";
+import { DomainError } from "@/lib/domain-errors";
 
 const ALLOWED_REGION = "Región Metropolitana de Santiago";
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
@@ -204,6 +205,58 @@ export async function createWizardOfOzOrder(payload: {
     };
 
     if (isDatabaseConfigured()) {
+      // 1. Authoritative ERP registration & atomic stock reservation (FOR UPDATE on warehouse balance)
+      try {
+        await createSale(
+          {
+            saleType: "B2C",
+            channelCode: "TIENDA_WEB",
+            customerName: cleanName,
+            status: "PENDIENTE",
+            paymentMethod: "POR_DEFINIR",
+            shippingClp: shipping,
+            notes: `${cleanAddress}, ${canonicalComuna}. Tel: ${cleanPhone}. Email: ${cleanEmail}${cleanNotes ? ` | ${cleanNotes}` : ""}`,
+            idempotencyKey: `WEB_ORDER_${orderNumber}`,
+            legacyOrderNumber: orderNumber,
+            items: erpSaleItems,
+          },
+          null
+        );
+      } catch (erpError) {
+        if (erpError instanceof DomainError) {
+          if (erpError.code === "INSUFFICIENT_STOCK") {
+            const details = erpError.details as
+              | { availableUnits?: number }
+              | undefined;
+            const available = details?.availableUnits ?? 0;
+            return {
+              success: false,
+              code: "INSUFFICIENT_STOCK",
+              error:
+                available <= 0
+                  ? "Lo sentimos, por el momento este lote se encuentra temporalmente agotado. Escríbenos por WhatsApp al +56 9 9799 7447 para avisarte apenas ingrese el próximo tueste."
+                  : "Lo sentimos, en este momento no contamos con stock suficiente para la cantidad solicitada. Prueba con un formato menor o escríbenos por WhatsApp al +56 9 9799 7447 para coordinar tu pedido.",
+            };
+          }
+          return {
+            success: false,
+            code: erpError.code,
+            error: erpError.message,
+          };
+        }
+
+        console.error(
+          "[createWizardOfOzOrder] Error registrando pedido web en ERP:",
+          erpError
+        );
+        return {
+          success: false,
+          error:
+            "Hubo un inconveniente al registrar tu pedido en el sistema. Por favor intenta nuevamente o escríbenos por WhatsApp al +56 9 9799 7447.",
+        };
+      }
+
+      // 2. Mirror record in legacy `orders` table (non-blocking once ERP sale is committed)
       try {
         const serializedItems = JSON.stringify(validatedItems);
         await sql`
@@ -240,27 +293,10 @@ export async function createWizardOfOzOrder(payload: {
             'marsellesa_order'
           );
         `;
-
-        // Also register in unified ERP sales table as PENDIENTE (reserves warehouse stock without recognizing revenue yet)
-        await createSale(
-          {
-            saleType: "B2C",
-            channelCode: "TIENDA_WEB",
-            customerName: cleanName,
-            status: "PENDIENTE",
-            paymentMethod: "POR_DEFINIR",
-            shippingClp: shipping,
-            notes: `${cleanAddress}, ${canonicalComuna}. Tel: ${cleanPhone}. Email: ${cleanEmail}${cleanNotes ? ` | ${cleanNotes}` : ""}`,
-            idempotencyKey: `WEB_ORDER_${orderNumber}`,
-            legacyOrderNumber: orderNumber,
-            items: erpSaleItems,
-          },
-          null
-        );
-      } catch (dbError) {
+      } catch (legacyErr) {
         console.warn(
-          "[DB orders] Continuando con envío de correo en modo Mago de Oz:",
-          dbError
+          "[DB legacy orders] Pedido guardado en ERP, pero falló copia en tabla legacy orders:",
+          legacyErr
         );
       }
     }

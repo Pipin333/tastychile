@@ -866,6 +866,7 @@ export async function listSales(
   const res = await query<{
     id: string;
     operation_number: string;
+    legacy_order_number: string | null;
     sale_type: "B2C" | "B2B";
     channel_code: string;
     channel_name: string;
@@ -895,6 +896,7 @@ export async function listSales(
     `SELECT
        s.id,
        s.operation_number,
+       s.legacy_order_number,
        s.sale_type,
        s.channel_code,
        sc.name AS channel_name,
@@ -936,6 +938,7 @@ export async function listSales(
   return res.rows.map((r) => ({
     id: r.id,
     operationNumber: r.operation_number,
+    legacyOrderNumber: r.legacy_order_number,
     saleType: r.sale_type,
     channelCode: r.channel_code,
     channelName: r.channel_name,

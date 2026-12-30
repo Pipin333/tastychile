@@ -8,6 +8,7 @@ import AdminFeedbackBanner from "./AdminFeedbackBanner";
 interface SaleRow {
   id: string;
   operationNumber: string;
+  legacyOrderNumber: string | null;
   saleType: "B2C" | "B2B";
   channelCode: string;
   channelName: string;
@@ -18,13 +19,60 @@ interface SaleRow {
   totalUnits: number;
   totalWeightKg: number;
   unitPriceClp: number;
+  subtotalClp: number;
   authorizedDiscountClp: number;
+  shippingClp: number;
   totalClp: number;
   netAmountClp: number;
   ivaAmountClp: number;
   paymentMethod: string;
   paymentStatus: string;
   saleDate: string;
+  notes: string | null;
+}
+
+interface ParsedDispatchNotes {
+  address?: string;
+  phone?: string;
+  email?: string;
+  extraNotes?: string;
+  raw?: string;
+}
+
+function parseDispatchNotes(notes: string | null | undefined): ParsedDispatchNotes | null {
+  if (!notes || !notes.trim()) return null;
+  const trimmed = notes.trim();
+  const match = trimmed.match(
+    /^(.+?)\.\s*Tel:\s*(.+?)\.\s*Email:\s*([^\s|]+)(?:\s*\|\s*(.+))?$/
+  );
+  if (match) {
+    return {
+      address: match[1].trim(),
+      phone: match[2].trim(),
+      email: match[3].trim(),
+      extraNotes: match[4]?.trim() || undefined,
+    };
+  }
+  return { raw: trimmed };
+}
+
+function buildCustomerWhatsAppHref(
+  phone: string,
+  customerName: string,
+  orderRef: string
+): string | null {
+  const digits = phone.replace(/\D/g, "");
+  if (digits.length < 8) return null;
+  const normalized =
+    digits.startsWith("56")
+      ? digits
+      : digits.length === 9 && digits.startsWith("9")
+        ? `56${digits}`
+        : digits;
+  const text = encodeURIComponent(
+    `Hola ${customerName}, te escribimos de Selva Alta Roasters por tu pedido ${orderRef} para coordinar el pago y despacho.`
+  );
+  return `https://wa.me/${normalized}?text=${text}`;
 }
 
 export default function SalesClient({
@@ -541,69 +589,151 @@ export default function SalesClient({
                   </td>
                 </tr>
               ) : (
-                sales.map((s) => (
-                  <tr key={s.id}>
-                    <td className="py-2.5 pr-3">
-                      <span className="font-mono font-bold text-[#143326] block">
-                        {s.operationNumber}
-                      </span>
-                      <span className="font-mono text-[10px] text-[#6E5D4F]">
-                        {new Date(s.saleDate).toLocaleString("es-CL")}
-                      </span>
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      <span className="font-semibold text-[#2A1B12] block">
-                        {s.customerName}
-                      </span>
-                      <span className="text-[11px] text-[#6E5D4F]">
-                        {s.saleType} · {s.channelName}
-                        {s.partnerName ? ` · Socio: ${s.partnerName}` : ""}
-                      </span>
-                    </td>
-                    <td className="py-2.5 pr-3 text-right font-mono">
-                      {s.totalUnits} u ({formatKg(s.totalWeightKg)})
-                    </td>
-                    <td className="py-2.5 pr-3 text-right font-mono text-[#4A3F35]">
-                      {formatCLP(s.unitPriceClp)}
-                    </td>
-                    <td className="py-2.5 pr-3 text-right font-mono font-bold text-[#143326]">
-                      {formatCLP(s.totalClp)}
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      <span
-                        className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded ${
-                          s.status === "CANCELADO"
-                            ? "bg-[#9E2A2B]/15 text-[#9E2A2B]"
-                            : s.isRecognizedSale
-                              ? "bg-[#1E4D38]/15 text-[#143326]"
-                              : "bg-[#EFE4D2] text-[#6E5D4F]"
-                        }`}
-                      >
-                        {s.status}
-                      </span>
-                    </td>
-                    <td className="py-2.5">
-                      {s.status !== "CANCELADO" ? (
-                        <select
-                          aria-label={`Cambiar estado ${s.operationNumber}`}
-                          value={s.status}
-                          onChange={(e) => handleStatusChange(s.id, e.target.value)}
-                          className="bg-[#FAF6F0] border border-[#DFD3C3] rounded px-2 py-1 text-[11px]"
+                sales.map((s) => {
+                  const dispatch = parseDispatchNotes(s.notes);
+                  const orderRef = s.legacyOrderNumber || s.operationNumber;
+                  const waHref = dispatch?.phone
+                    ? buildCustomerWhatsAppHref(
+                        dispatch.phone,
+                        s.customerName,
+                        orderRef
+                      )
+                    : null;
+
+                  return (
+                    <tr key={s.id} className="align-top">
+                      <td className="py-2.5 pr-3 whitespace-nowrap">
+                        <span className="font-mono font-bold text-[#143326] block">
+                          {s.operationNumber}
+                        </span>
+                        {s.legacyOrderNumber && (
+                          <span className="inline-block font-mono text-[10px] font-bold bg-[#EFE4D2] text-[#9E2A2B] border border-[#D8C3A5] px-1.5 py-0.5 rounded mt-0.5">
+                            Web {s.legacyOrderNumber}
+                          </span>
+                        )}
+                        <span className="font-mono text-[10px] text-[#6E5D4F] block mt-0.5">
+                          {new Date(s.saleDate).toLocaleString("es-CL")}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pr-3 min-w-[220px]">
+                        <span className="font-semibold text-[#2A1B12] block">
+                          {s.customerName}
+                        </span>
+                        <span className="text-[11px] text-[#6E5D4F] block">
+                          {s.saleType} · {s.channelName}
+                          {s.partnerName ? ` · Socio: ${s.partnerName}` : ""}
+                        </span>
+                        {dispatch && (
+                          <div className="mt-1.5 bg-[#FAF6F0] border border-[#DFD3C3]/80 rounded-lg px-2.5 py-1.5 text-[11px] text-[#4A3F35] space-y-0.5 max-w-md">
+                            {dispatch.address ? (
+                              <>
+                                <p className="font-medium text-[#2A1B12] leading-snug">
+                                  📍 {dispatch.address}
+                                </p>
+                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px]">
+                                  {dispatch.phone &&
+                                    (waHref ? (
+                                      <a
+                                        href={waHref}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="font-mono font-semibold text-[#143326] hover:text-[#9E2A2B] underline decoration-[#143326]/40"
+                                      >
+                                        WhatsApp: {dispatch.phone}
+                                      </a>
+                                    ) : (
+                                      <span className="font-mono">
+                                        Tel: {dispatch.phone}
+                                      </span>
+                                    ))}
+                                  {dispatch.email && (
+                                    <a
+                                      href={`mailto:${dispatch.email}`}
+                                      className="font-mono text-[#6E5D4F] hover:text-[#9E2A2B] underline decoration-[#DFD3C3]"
+                                    >
+                                      {dispatch.email}
+                                    </a>
+                                  )}
+                                </div>
+                                {dispatch.extraNotes && (
+                                  <p className="text-[10px] text-[#6E5D4F] italic pt-0.5">
+                                    Nota: {dispatch.extraNotes}
+                                  </p>
+                                )}
+                              </>
+                            ) : (
+                              <p className="leading-snug">{dispatch.raw}</p>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right font-mono whitespace-nowrap">
+                        {s.totalUnits} u ({formatKg(s.totalWeightKg)})
+                      </td>
+                      <td className="py-2.5 pr-3 text-right font-mono text-[#4A3F35] whitespace-nowrap">
+                        {formatCLP(s.unitPriceClp)}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right font-mono whitespace-nowrap">
+                        <span className="font-bold text-[#143326] block">
+                          {formatCLP(s.totalClp)}
+                        </span>
+                        {s.shippingClp > 0 ? (
+                          <span className="text-[10px] text-[#6E5D4F] block">
+                            Incl. envío {formatCLP(s.shippingClp)}
+                          </span>
+                        ) : s.channelCode === "TIENDA_WEB" ? (
+                          <span className="text-[10px] text-[#1E4D38] block">
+                            Envío gratis
+                          </span>
+                        ) : null}
+                        {s.authorizedDiscountClp > 0 && (
+                          <span className="text-[10px] text-[#9E2A2B] block">
+                            Desc. -{formatCLP(s.authorizedDiscountClp)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 pr-3 whitespace-nowrap">
+                        <span
+                          className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded ${
+                            s.status === "CANCELADO"
+                              ? "bg-[#9E2A2B]/15 text-[#9E2A2B]"
+                              : s.isRecognizedSale
+                                ? "bg-[#1E4D38]/15 text-[#143326]"
+                                : "bg-[#EFE4D2] text-[#6E5D4F]"
+                          }`}
                         >
-                          <option value="PENDIENTE">Pendiente</option>
-                          <option value="CONFIRMADO">Confirmado</option>
-                          <option value="PAGADO">Pagado</option>
-                          <option value="PREPARANDO">Preparando</option>
-                          <option value="DESPACHADO">Despachado</option>
-                          <option value="ENTREGADO">Entregado</option>
-                          <option value="CANCELADO">Cancelar (revertir stock)</option>
-                        </select>
-                      ) : (
-                        <span className="text-[11px] text-[#6E5D4F]">Anulada</span>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                          {s.status}
+                        </span>
+                      </td>
+                      <td className="py-2.5 whitespace-nowrap">
+                        {s.status !== "CANCELADO" ? (
+                          <select
+                            aria-label={`Cambiar estado ${s.operationNumber}`}
+                            value={s.status}
+                            onChange={(e) =>
+                              handleStatusChange(s.id, e.target.value)
+                            }
+                            className="bg-[#FAF6F0] border border-[#DFD3C3] rounded px-2 py-1 text-[11px]"
+                          >
+                            <option value="PENDIENTE">Pendiente</option>
+                            <option value="CONFIRMADO">Confirmado</option>
+                            <option value="PAGADO">Pagado</option>
+                            <option value="PREPARANDO">Preparando</option>
+                            <option value="DESPACHADO">Despachado</option>
+                            <option value="ENTREGADO">Entregado</option>
+                            <option value="CANCELADO">
+                              Cancelar (revertir stock)
+                            </option>
+                          </select>
+                        ) : (
+                          <span className="text-[11px] text-[#6E5D4F]">
+                            Anulada
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

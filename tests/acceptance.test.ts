@@ -23,6 +23,7 @@ import { getFinancialOverview, registerLotCost, registerOperationalExpense } fro
 import { getDashboardMetrics } from "@/lib/services/dashboard";
 import { createCustomer, registerCommercialSample, listCustomers } from "@/lib/services/crm";
 import { buildReportDataset, datasetToCsv, datasetToExcel } from "@/lib/services/reports";
+import { createWizardOfOzOrder } from "@/app/actions";
 import { DomainError } from "@/lib/domain-errors";
 
 async function resetTestDatabase() {
@@ -834,5 +835,122 @@ describe("Selva Alta Roasters ERP — Pruebas de Aceptación (Escenarios A–G)"
 
     const summaryFinal = await getInventorySummary();
     expect(summaryFinal.reconciliation.isReconciled).toBe(true);
+  });
+
+  it("Escenario J: Pedidos web (/club) — reserva stock, expone código SAR y despacho en /admin/ventas, y rechaza pedidos sin stock sin dejar órdenes huérfanas", async () => {
+    const invBefore = await getInventorySummary();
+
+    // 1. Web order for Pack 1 Kilo ($49.990, free shipping) with tampered grind -> forced to Grano Entero
+    const packOrder = await createWizardOfOzOrder({
+      name: "Camila Morales",
+      email: "camila.morales@ejemplo.cl",
+      phone: "+56 9 7777 8888",
+      address: "Av. Irarrázaval 2500 Depto 804",
+      city: "Ñuñoa",
+      region: "Región Metropolitana de Santiago",
+      notes: "Dejar en conserjería",
+      items: [
+        {
+          id: "marsellesa-1kg",
+          quantity: 1,
+          grind: "Moka Italiana (Fina)",
+        },
+      ],
+    });
+
+    expect(packOrder.success).toBe(true);
+    expect(packOrder.orderNumber).toMatch(/^SAR-\d{6}$/);
+    expect(packOrder.total).toBe(49990);
+
+    const invAfterPack = await getInventorySummary();
+    expect(invAfterPack.warehouse.units).toBe(invBefore.warehouse.units - 4);
+    expect(invAfterPack.reserved.units).toBe(invBefore.reserved.units + 4);
+    expect(invAfterPack.sold.units).toBe(invBefore.sold.units);
+
+    // Verify listSales exposes SAR code, dispatch notes, and shipping for /admin/ventas
+    const salesList = await listSales(adminUser);
+    const webSale = salesList.find(
+      (s) => s.legacyOrderNumber === packOrder.orderNumber
+    );
+    expect(webSale).toBeDefined();
+    expect(webSale?.channelCode).toBe("TIENDA_WEB");
+    expect(webSale?.status).toBe("PENDIENTE");
+    expect(webSale?.totalClp).toBe(49990);
+    expect(webSale?.shippingClp).toBe(0);
+    expect(webSale?.notes).toContain("Av. Irarrázaval 2500 Depto 804, Ñuñoa");
+    expect(webSale?.notes).toContain("Tel: +56 9 7777 8888");
+    expect(webSale?.notes).toContain("Email: camila.morales@ejemplo.cl");
+    expect(webSale?.notes).toContain("Dejar en conserjería");
+
+    // Verify server-side forced grind = Grano Entero in sale_items
+    const itemRes = await query<{ grind: string }>(
+      "SELECT grind FROM sale_items WHERE sale_id = $1",
+      [webSale!.id]
+    );
+    expect(itemRes.rows[0]?.grind).toBe("Grano Entero");
+
+    // 2. Single 250g bag web order charges $13.990 + $3.900 shipping = $17.890
+    const singleOrder = await createWizardOfOzOrder({
+      name: "Matías Soto",
+      email: "matias.soto@ejemplo.cl",
+      phone: "+56 9 6666 5555",
+      address: "Calle Los Leones 420",
+      city: "Providencia",
+      region: "Región Metropolitana de Santiago",
+      items: [{ id: "marsellesa-250g", quantity: 1 }],
+    });
+    expect(singleOrder.success).toBe(true);
+    expect(singleOrder.total).toBe(17890);
+
+    const singleSale = (await listSales(adminUser)).find(
+      (s) => s.legacyOrderNumber === singleOrder.orderNumber
+    );
+    expect(singleSale?.shippingClp).toBe(3900);
+    expect(singleSale?.totalClp).toBe(17890);
+
+    // 3. Out-of-stock web order MUST fail cleanly with INSUFFICIENT_STOCK and leave ZERO orphan rows
+    const ordersCountBefore = Number(
+      (await query<{ count: string }>("SELECT COUNT(*) AS count FROM orders")).rows[0]
+        .count
+    );
+    const salesCountBefore = Number(
+      (await query<{ count: string }>("SELECT COUNT(*) AS count FROM sales")).rows[0]
+        .count
+    );
+    const invBeforeOversell = await getInventorySummary();
+
+    // Two lines of 50 × 12 bags = 1200 bags > available warehouse stock (~757 bags)
+    const oversellOrder = await createWizardOfOzOrder({
+      name: "Pedido Sobre Stock",
+      email: "oversell@ejemplo.cl",
+      phone: "+56 9 5555 4444",
+      address: "Av. Apoquindo 4500",
+      city: "Las Condes",
+      region: "Región Metropolitana de Santiago",
+      items: [
+        { id: "marsellesa-3kg", quantity: 50 },
+        { id: "marsellesa-3kg", quantity: 50 },
+      ],
+    });
+
+    expect(oversellOrder.success).toBe(false);
+    expect(oversellOrder.code).toBe("INSUFFICIENT_STOCK");
+    expect(oversellOrder.error).toContain("stock suficiente");
+
+    const ordersCountAfter = Number(
+      (await query<{ count: string }>("SELECT COUNT(*) AS count FROM orders")).rows[0]
+        .count
+    );
+    const salesCountAfter = Number(
+      (await query<{ count: string }>("SELECT COUNT(*) AS count FROM sales")).rows[0]
+        .count
+    );
+    expect(ordersCountAfter).toBe(ordersCountBefore);
+    expect(salesCountAfter).toBe(salesCountBefore);
+
+    const invAfterOversell = await getInventorySummary();
+    expect(invAfterOversell.warehouse.units).toBe(invBeforeOversell.warehouse.units);
+    expect(invAfterOversell.reserved.units).toBe(invBeforeOversell.reserved.units);
+    expect(invAfterOversell.reconciliation.isReconciled).toBe(true);
   });
 });
