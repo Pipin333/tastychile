@@ -4,6 +4,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import { formatCLP, formatKg } from "@/lib/money";
 import type { InventorySummaryDTO, InventoryMovementRecord } from "@/lib/services/inventory";
 import { CheckCircle2, AlertTriangle, Plus, Download } from "lucide-react";
+import AdminFeedbackBanner from "./AdminFeedbackBanner";
 
 export default function InventoryClient({ userRole }: { userRole: string }) {
   const [summary, setSummary] = useState<InventorySummaryDTO | null>(null);
@@ -160,17 +161,7 @@ export default function InventoryClient({ userRole }: { userRole: string }) {
         </div>
       </div>
 
-      {message && (
-        <div
-          className={`rounded-xl px-4 py-3 text-xs font-semibold border ${
-            message.type === "ok"
-              ? "bg-[#1E4D38]/10 border-[#1E4D38]/30 text-[#143326]"
-              : "bg-[#9E2A2B]/10 border-[#9E2A2B]/30 text-[#9E2A2B]"
-          }`}
-        >
-          {message.text}
-        </div>
-      )}
+      <AdminFeedbackBanner msg={message} onDismiss={() => setMessage(null)} />
 
       {showLotForm && userRole === "ADMIN" && (
         <form

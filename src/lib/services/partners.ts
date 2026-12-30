@@ -86,8 +86,11 @@ export interface SettlementRecordDTO {
 export async function listPartners(actor: SessionUser): Promise<{
   partners: PartnerCardDTO[];
   jointConsignments: ConsignmentRecordDTO[];
+  recentConsignments: ConsignmentRecordDTO[];
   totalConsignmentUnits: number;
   totalConsignmentKg: number;
+  warehouseAvailableUnits: number | null;
+  warehouseAvailableKg: number | null;
 }> {
   const filterByPartnerId =
     actor.role === "SOCIO" ? actor.partnerId || "00000000-0000-0000-0000-000000000000" : null;
@@ -324,11 +327,103 @@ export async function listPartners(actor: SessionUser): Promise<{
 
   const totalConsignmentUnits = dedicatedUnitsSum + jointPoolTotalUnits;
 
+  // Fetch recent individual + joint consignments (RBAC-scoped for SOCIO)
+  const [recentConsRes, warehouseRes] = await Promise.all([
+    query<{
+      id: string;
+      consignment_code: string;
+      product_id: string;
+      lot_id: string;
+      lot_code: string;
+      partner_id: string | null;
+      partner_name: string | null;
+      is_joint_delivery: boolean;
+      joint_partner_ids: string[];
+      destination_location_id: string;
+      destination_location_code: string;
+      quantity_units: number;
+      weight_kg: string;
+      allocated_units: number;
+      status: string;
+      reason: string;
+      observations: string | null;
+      delivered_at: Date;
+    }>(
+      `SELECT
+         c.id,
+         c.consignment_code,
+         c.product_id,
+         c.lot_id,
+         l.lot_code,
+         c.partner_id,
+         p.name AS partner_name,
+         c.is_joint_delivery,
+         c.joint_partner_ids,
+         c.destination_location_id,
+         il.code AS destination_location_code,
+         c.quantity_units,
+         c.weight_kg,
+         c.allocated_units,
+         c.status,
+         c.reason,
+         c.observations,
+         c.delivered_at
+       FROM consignments c
+       INNER JOIN inventory_lots l ON l.id = c.lot_id
+       INNER JOIN inventory_locations il ON il.id = c.destination_location_id
+       LEFT JOIN partners p ON p.id = c.partner_id
+       WHERE ($1::uuid IS NULL OR c.partner_id = $1::uuid OR $1::uuid = ANY(c.joint_partner_ids))
+       ORDER BY c.delivered_at DESC
+       LIMIT 40`,
+      [filterByPartnerId]
+    ),
+    actor.role === "ADMIN"
+      ? query<{ units: string }>(
+          `SELECT COALESCE(SUM(ib.units), 0) AS units
+           FROM inventory_balances ib
+           INNER JOIN inventory_locations il ON il.id = ib.location_id
+           WHERE il.code = 'BODEGA_CENTRAL'`
+        )
+      : Promise.resolve(null),
+  ]);
+
+  const recentConsignments: ConsignmentRecordDTO[] = recentConsRes.rows.map((c) => ({
+    id: c.id,
+    consignmentCode: c.consignment_code,
+    productId: c.product_id,
+    lotId: c.lot_id,
+    lotCode: c.lot_code,
+    partnerId: c.partner_id,
+    partnerName: c.partner_name,
+    isJointDelivery: c.is_joint_delivery,
+    jointPartnerIds: c.joint_partner_ids,
+    jointPartnerNames: c.joint_partner_ids.map(
+      (pid) => partnerNameMap.get(pid) || pid
+    ),
+    destinationLocationId: c.destination_location_id,
+    destinationLocationCode: c.destination_location_code,
+    quantityUnits: c.quantity_units,
+    weightKg: Number(c.weight_kg),
+    allocatedUnits: c.allocated_units,
+    unallocatedUnits: Math.max(0, c.quantity_units - c.allocated_units),
+    status: c.status,
+    reason: c.reason,
+    observations: c.observations,
+    deliveredAt: c.delivered_at.toISOString(),
+  }));
+
+  const warehouseAvailableUnits =
+    warehouseRes !== null ? Number(warehouseRes.rows[0]?.units ?? 0) : null;
+
   return {
     partners,
     jointConsignments,
+    recentConsignments,
     totalConsignmentUnits,
     totalConsignmentKg: unitsToKg(totalConsignmentUnits),
+    warehouseAvailableUnits,
+    warehouseAvailableKg:
+      warehouseAvailableUnits !== null ? unitsToKg(warehouseAvailableUnits) : null,
   };
 }
 

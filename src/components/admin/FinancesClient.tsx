@@ -4,6 +4,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import { formatCLP } from "@/lib/money";
 import type { FinancialOverviewDTO } from "@/lib/services/finances";
 import { Download } from "lucide-react";
+import AdminFeedbackBanner from "./AdminFeedbackBanner";
 
 export default function FinancesClient() {
   const [data, setData] = useState<FinancialOverviewDTO | null>(null);
@@ -37,14 +38,15 @@ export default function FinancesClient() {
       if (invRes.ok) {
         const inv = await invRes.json();
         setLots(inv.lots || []);
-        if (!costLotId && inv.lots?.[0]) {
-          setCostLotId(inv.lots[0].id);
+        const firstLotId = inv.lots?.[0]?.id || "";
+        if (firstLotId) {
+          setCostLotId((prev) => prev || firstLotId);
         }
       }
     } finally {
       setLoading(false);
     }
-  }, [costLotId]);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -64,7 +66,7 @@ export default function FinancesClient() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          lotId: costLotId,
+          lotId: costLotId || lots[0]?.id,
           category: costCategory,
           description: costDesc,
           amountClp: Number(costAmount),
@@ -153,17 +155,7 @@ export default function FinancesClient() {
         </a>
       </div>
 
-      {msg && (
-        <div
-          className={`rounded-xl px-4 py-3 text-xs font-semibold border ${
-            msg.type === "ok"
-              ? "bg-[#1E4D38]/10 border-[#1E4D38]/30 text-[#143326]"
-              : "bg-[#9E2A2B]/10 border-[#9E2A2B]/30 text-[#9E2A2B]"
-          }`}
-        >
-          {msg.text}
-        </div>
-      )}
+      <AdminFeedbackBanner msg={msg} onDismiss={() => setMsg(null)} />
 
       {/* Preliminary Cost Disclaimer Banner */}
       {data.investment.usingPreliminaryEstimates && (

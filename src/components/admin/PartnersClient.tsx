@@ -7,7 +7,8 @@ import type {
   ConsignmentRecordDTO,
   SettlementRecordDTO,
 } from "@/lib/services/partners";
-import { Download, UserPlus, Link2 } from "lucide-react";
+import { Download, UserPlus, Link2, RotateCcw } from "lucide-react";
+import AdminFeedbackBanner, { type AdminFeedbackMsg } from "./AdminFeedbackBanner";
 
 interface AdminUserOption {
   id: string;
@@ -32,11 +33,14 @@ export default function PartnersClient({
 }) {
   const [partners, setPartners] = useState<PartnerCardDTO[]>([]);
   const [jointConsignments, setJointConsignments] = useState<ConsignmentRecordDTO[]>([]);
+  const [recentConsignments, setRecentConsignments] = useState<ConsignmentRecordDTO[]>([]);
   const [settlements, setSettlements] = useState<SettlementRecordDTO[]>([]);
   const [users, setUsers] = useState<AdminUserOption[]>([]);
   const [totalUnits, setTotalUnits] = useState(0);
+  const [warehouseUnits, setWarehouseUnits] = useState<number | null>(null);
+  const [warehouseKg, setWarehouseKg] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
-  const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [msg, setMsg] = useState<AdminFeedbackMsg | null>(null);
 
   // Create partner form (ADMIN) — from existing user OR standalone
   const [showCreatePartner, setShowCreatePartner] = useState(false);
@@ -59,11 +63,21 @@ export default function PartnersClient({
   const [deliveryUnits, setDeliveryUnits] = useState("12");
   const [deliveryReason, setDeliveryReason] = useState("Comercialización");
   const [deliveryObs, setDeliveryObs] = useState("");
+  const [submittingDeliver, setSubmittingDeliver] = useState(false);
+  const [deliverFeedback, setDeliverFeedback] = useState<AdminFeedbackMsg | null>(null);
+
+  // Return consignment form (ADMIN)
+  const [showReturnForm, setShowReturnForm] = useState(false);
+  const [returnPartnerId, setReturnPartnerId] = useState("");
+  const [returnUnits, setReturnUnits] = useState("1");
+  const [returnReason, setReturnReason] = useState("Devolución de consignación a bodega");
+  const [submittingReturn, setSubmittingReturn] = useState(false);
 
   // Allocate joint consignment form (ADMIN)
   const [allocConsId, setAllocConsId] = useState("");
   const [allocPartnerId, setAllocPartnerId] = useState("");
   const [allocUnits, setAllocUnits] = useState("6");
+  const [submittingAllocate, setSubmittingAllocate] = useState(false);
 
   // Settlement form (ADMIN or authorized SOCIO)
   const [settPartnerId, setSettPartnerId] = useState(userPartnerId || "");
@@ -71,9 +85,19 @@ export default function PartnersClient({
   const [settMethod, setSettMethod] = useState<"TRANSFERENCIA" | "EFECTIVO" | "TARJETA" | "OTRO">("TRANSFERENCIA");
   const [settRef, setSettRef] = useState("");
   const [settNotes, setSettNotes] = useState("");
+  const [submittingSettlement, setSubmittingSettlement] = useState(false);
+  const [settlementFeedback, setSettlementFeedback] = useState<AdminFeedbackMsg | null>(null);
 
   const availableUsers = users.filter((u) => !u.partnerId);
   const selectedUser = availableUsers.find((u) => u.id === selectedUserId) || null;
+
+  const effectiveDeliveryPartnerId = deliveryPartnerId || partners[0]?.id || "";
+  const effectiveAllocPartnerId = allocPartnerId || partners[0]?.id || "";
+  const effectiveAllocConsId = allocConsId || jointConsignments[0]?.id || "";
+  const effectiveSettPartnerId =
+    userRole === "SOCIO" ? userPartnerId || "" : settPartnerId || partners[0]?.id || "";
+  const effectiveReturnPartnerId =
+    returnPartnerId || partners.find((p) => p.availableUnits > 0)?.id || partners[0]?.id || "";
 
   const applySelectedUser = useCallback((u: AdminUserOption | null) => {
     if (!u) {
@@ -107,16 +131,33 @@ export default function PartnersClient({
       const pJson = await pRes.json();
       const sJson = await sRes.json();
       if (pRes.ok) {
-        setPartners(pJson.partners || []);
-        setJointConsignments(pJson.jointConsignments || []);
+        const loadedPartners: PartnerCardDTO[] = pJson.partners || [];
+        const loadedJoint: ConsignmentRecordDTO[] = pJson.jointConsignments || [];
+        setPartners(loadedPartners);
+        setJointConsignments(loadedJoint);
+        setRecentConsignments(pJson.recentConsignments || []);
         setTotalUnits(pJson.totalConsignmentUnits || 0);
-        if (!deliveryPartnerId && pJson.partners?.[0]) {
-          setDeliveryPartnerId(pJson.partners[0].id);
-          setAllocPartnerId(pJson.partners[0].id);
-          if (!userPartnerId) setSettPartnerId(pJson.partners[0].id);
+        setWarehouseUnits(
+          typeof pJson.warehouseAvailableUnits === "number"
+            ? pJson.warehouseAvailableUnits
+            : null
+        );
+        setWarehouseKg(
+          typeof pJson.warehouseAvailableKg === "number"
+            ? pJson.warehouseAvailableKg
+            : null
+        );
+        const firstPartnerId = loadedPartners[0]?.id || "";
+        if (firstPartnerId) {
+          setDeliveryPartnerId((prev) => prev || firstPartnerId);
+          setAllocPartnerId((prev) => prev || firstPartnerId);
+          if (!userPartnerId) {
+            setSettPartnerId((prev) => prev || firstPartnerId);
+          }
         }
-        if (!allocConsId && pJson.jointConsignments?.[0]) {
-          setAllocConsId(pJson.jointConsignments[0].id);
+        const firstJointId = loadedJoint[0]?.id || "";
+        if (firstJointId) {
+          setAllocConsId((prev) => prev || firstJointId);
         }
       }
       if (sRes.ok) {
@@ -130,7 +171,7 @@ export default function PartnersClient({
     } finally {
       setLoading(false);
     }
-  }, [allocConsId, deliveryPartnerId, userPartnerId, userRole]);
+  }, [userPartnerId, userRole]);
 
   useEffect(() => {
     let cancelled = false;
@@ -248,7 +289,32 @@ export default function PartnersClient({
 
   const handleDeliver = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingDeliver) return;
     setMsg(null);
+    setDeliverFeedback(null);
+
+    const qty = Math.floor(Number(deliveryUnits));
+    if (!Number.isFinite(qty) || qty <= 0) {
+      const errFeedback: AdminFeedbackMsg = {
+        type: "err",
+        text: "Ingresa una cantidad válida de bolsas (entero mayor a 0).",
+      };
+      setDeliverFeedback(errFeedback);
+      setMsg(errFeedback);
+      return;
+    }
+
+    if (deliveryMode === "individual" && !effectiveDeliveryPartnerId) {
+      const errFeedback: AdminFeedbackMsg = {
+        type: "err",
+        text: "Selecciona un socio destinatario para la entrega.",
+      };
+      setDeliverFeedback(errFeedback);
+      setMsg(errFeedback);
+      return;
+    }
+
+    setSubmittingDeliver(true);
     try {
       const payload =
         deliveryMode === "joint"
@@ -257,13 +323,13 @@ export default function PartnersClient({
                 deliveryJointIds.length > 0
                   ? deliveryJointIds
                   : partners.map((p) => p.id),
-              quantityUnits: Number(deliveryUnits),
+              quantityUnits: qty,
               reason: deliveryReason,
               observations: deliveryObs || null,
             }
           : {
-              partnerId: deliveryPartnerId,
-              quantityUnits: Number(deliveryUnits),
+              partnerId: effectiveDeliveryPartnerId,
+              quantityUnits: qty,
               reason: deliveryReason,
               observations: deliveryObs || null,
             };
@@ -275,30 +341,78 @@ export default function PartnersClient({
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Error registrando entrega.");
+
+      const targetPartnerName =
+        deliveryMode === "individual"
+          ? partners.find((p) => p.id === effectiveDeliveryPartnerId)?.name
+          : "entrega conjunta";
+      const okFeedback: AdminFeedbackMsg = {
+        type: "ok",
+        text: `Entrega ${json.consignmentCode} registrada para ${targetPartnerName || "socio"} (${json.quantityUnits} bolsas · ${formatKg(json.weightKg)}). No contabilizada como venta.`,
+      };
+      setDeliverFeedback(okFeedback);
+      setMsg(okFeedback);
+      setDeliveryObs("");
+      setDeliveryUnits("12");
+      await loadData();
+    } catch (err) {
+      const errFeedback: AdminFeedbackMsg = {
+        type: "err",
+        text: err instanceof Error ? err.message : "Error inesperado.",
+      };
+      setDeliverFeedback(errFeedback);
+      setMsg(errFeedback);
+    } finally {
+      setSubmittingDeliver(false);
+    }
+  };
+
+  const handleReturnToWarehouse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submittingReturn || !effectiveReturnPartnerId) return;
+    setMsg(null);
+    setSubmittingReturn(true);
+    try {
+      const res = await fetch("/api/admin/consignments/return", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          partnerId: effectiveReturnPartnerId,
+          quantityUnits: Math.floor(Number(returnUnits)),
+          reason: returnReason,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Error registrando devolución.");
       setMsg({
         type: "ok",
-        text: `Entrega ${json.consignmentCode} registrada (${json.quantityUnits} bolsas · ${formatKg(json.weightKg)}). No contabilizada como venta.`,
+        text: `Devolución registrada (${json.movement.quantityUnits} bolsas · ${formatKg(json.movement.weightKg)}) desde ${json.partnerName} hacia Bodega Central.`,
       });
-      setDeliveryObs("");
+      setShowReturnForm(false);
+      setReturnUnits("1");
       await loadData();
     } catch (err) {
       setMsg({
         type: "err",
         text: err instanceof Error ? err.message : "Error inesperado.",
       });
+    } finally {
+      setSubmittingReturn(false);
     }
   };
 
   const handleAllocate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingAllocate) return;
     setMsg(null);
+    setSubmittingAllocate(true);
     try {
       const res = await fetch("/api/admin/consignments/allocate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          consignmentId: allocConsId,
-          partnerId: allocPartnerId,
+          consignmentId: effectiveAllocConsId,
+          partnerId: effectiveAllocPartnerId,
           quantityUnits: Number(allocUnits),
         }),
       });
@@ -314,18 +428,23 @@ export default function PartnersClient({
         type: "err",
         text: err instanceof Error ? err.message : "Error inesperado.",
       });
+    } finally {
+      setSubmittingAllocate(false);
     }
   };
 
   const handleSettlement = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingSettlement) return;
     setMsg(null);
+    setSettlementFeedback(null);
+    setSubmittingSettlement(true);
     try {
       const res = await fetch("/api/admin/settlements", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          partnerId: userRole === "SOCIO" ? userPartnerId : settPartnerId,
+          partnerId: effectiveSettPartnerId,
           amountClp: Number(settAmount),
           paymentMethod: settMethod,
           referenceNumber: settRef || null,
@@ -334,19 +453,25 @@ export default function PartnersClient({
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Error registrando rendición.");
-      setMsg({
+      const okFeedback: AdminFeedbackMsg = {
         type: "ok",
         text: `Rendición ${json.settlementCode} por ${formatCLP(json.amountClp)} registrada. Saldo pendiente actualizado: ${formatCLP(json.pendingSettlementClp)}.`,
-      });
+      };
+      setSettlementFeedback(okFeedback);
+      setMsg(okFeedback);
       setSettAmount("");
       setSettRef("");
       setSettNotes("");
       await loadData();
     } catch (err) {
-      setMsg({
+      const errFeedback: AdminFeedbackMsg = {
         type: "err",
         text: err instanceof Error ? err.message : "Error inesperado.",
-      });
+      };
+      setSettlementFeedback(errFeedback);
+      setMsg(errFeedback);
+    } finally {
+      setSubmittingSettlement(false);
     }
   };
 
@@ -379,6 +504,16 @@ export default function PartnersClient({
           {userRole === "ADMIN" && (
             <button
               type="button"
+              onClick={() => setShowReturnForm((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 bg-[#FFFDF9] hover:bg-[#F3ECE1] border border-[#DFD3C3] text-[#4A3F35] text-xs font-semibold px-3.5 py-2 rounded-lg"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              {showReturnForm ? "Cerrar devolución" : "Devolver a Bodega"}
+            </button>
+          )}
+          {userRole === "ADMIN" && (
+            <button
+              type="button"
               onClick={handleOpenCreatePartner}
               className="inline-flex items-center gap-1.5 bg-[#143326] hover:bg-[#1E4D38] text-[#FAF6F0] text-xs font-semibold px-3.5 py-2 rounded-lg"
             >
@@ -389,16 +524,75 @@ export default function PartnersClient({
         </div>
       </div>
 
-      {msg && (
-        <div
-          className={`rounded-xl px-4 py-3 text-xs font-semibold border ${
-            msg.type === "ok"
-              ? "bg-[#1E4D38]/10 border-[#1E4D38]/30 text-[#143326]"
-              : "bg-[#9E2A2B]/10 border-[#9E2A2B]/30 text-[#9E2A2B]"
-          }`}
-        >
-          {msg.text}
-        </div>
+      <AdminFeedbackBanner msg={msg} onDismiss={() => setMsg(null)} />
+
+      {/* Return Consignment to Warehouse Form (ADMIN) */}
+      {userRole === "ADMIN" && showReturnForm && (
+        <section className="bg-[#FFFDF9] border border-[#9E2A2B]/30 rounded-2xl p-5 space-y-3 shadow-xs">
+          <div>
+            <span className="font-mono text-[10px] uppercase tracking-widest text-[#9E2A2B] font-bold">
+              Movimiento Compensatorio de Consignación
+            </span>
+            <h2 className="text-base font-bold text-[#143326]">
+              Devolver Stock de Socio a Bodega Central
+            </h2>
+            <p className="text-xs text-[#6E5D4F]">
+              Registra una <code>DEVOLUCION</code> trazable en el ledger que retorna bolsas no vendidas desde un socio hacia Bodega Central.
+            </p>
+          </div>
+          <form
+            onSubmit={handleReturnToWarehouse}
+            className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+          >
+            <div>
+              <label className="block text-xs font-semibold text-[#2A1B12] mb-1">
+                Socio origen
+              </label>
+              <select
+                value={effectiveReturnPartnerId}
+                onChange={(e) => setReturnPartnerId(e.target.value)}
+                className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-2.5 py-2 text-xs"
+              >
+                {partners.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.availableUnits} bolsas disp.)
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#2A1B12] mb-1">
+                Bolsas a devolver
+              </label>
+              <input
+                type="number"
+                min={1}
+                required
+                value={returnUnits}
+                onChange={(e) => setReturnUnits(e.target.value)}
+                className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3 py-2 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#2A1B12] mb-1">
+                Motivo *
+              </label>
+              <input
+                required
+                value={returnReason}
+                onChange={(e) => setReturnReason(e.target.value)}
+                className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3 py-2 text-xs"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={submittingReturn}
+              className="bg-[#9E2A2B] hover:bg-[#7D2021] disabled:opacity-50 text-white text-xs font-semibold py-2 px-4 rounded-lg"
+            >
+              {submittingReturn ? "Devolviendo..." : "Confirmar Devolución"}
+            </button>
+          </form>
+        </section>
       )}
 
       {/* Create Partner Form (ADMIN) */}
@@ -764,7 +958,7 @@ export default function PartnersClient({
                   Entrega conjunta
                 </label>
                 <select
-                  value={allocConsId}
+                  value={effectiveAllocConsId}
                   onChange={(e) => setAllocConsId(e.target.value)}
                   className="w-full bg-[#FFFDF9] border border-[#DFD3C3] rounded-lg px-2.5 py-2 text-xs"
                 >
@@ -780,7 +974,7 @@ export default function PartnersClient({
                   Asignar a socio
                 </label>
                 <select
-                  value={allocPartnerId}
+                  value={effectiveAllocPartnerId}
                   onChange={(e) => setAllocPartnerId(e.target.value)}
                   className="w-full bg-[#FFFDF9] border border-[#DFD3C3] rounded-lg px-2.5 py-2 text-xs"
                 >
@@ -806,9 +1000,10 @@ export default function PartnersClient({
               </div>
               <button
                 type="submit"
-                className="bg-[#143326] hover:bg-[#1E4D38] text-[#FAF6F0] text-xs font-semibold py-2 px-4 rounded-lg"
+                disabled={submittingAllocate}
+                className="bg-[#143326] hover:bg-[#1E4D38] disabled:opacity-50 text-[#FAF6F0] text-xs font-semibold py-2 px-4 rounded-lg"
               >
-                Asignar individualmente
+                {submittingAllocate ? "Asignando..." : "Asignar individualmente"}
               </button>
             </form>
           )}
@@ -819,14 +1014,21 @@ export default function PartnersClient({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {userRole === "ADMIN" && (
           <section className="bg-[#FFFDF9] border border-[#DFD3C3] rounded-2xl p-5 space-y-4">
-            <div>
-              <h2 className="text-base font-bold text-[#143326]">
-                Registrar Entrega en Consignación
-              </h2>
-              <p className="text-xs text-[#6E5D4F]">
-                Descuenta de Bodega Central e incrementa inventario en socios.
-                No se contabiliza como venta.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-[#143326]">
+                  Registrar Entrega en Consignación
+                </h2>
+                <p className="text-xs text-[#6E5D4F]">
+                  Descuenta de Bodega Central e incrementa inventario en socios.
+                  No se contabiliza como venta.
+                </p>
+              </div>
+              {warehouseUnits !== null && (
+                <span className="font-mono text-[10px] font-semibold px-2.5 py-1 rounded bg-[#FAF6F0] border border-[#DFD3C3] text-[#143326] whitespace-nowrap">
+                  Bodega: {warehouseUnits} bolsas ({formatKg(warehouseKg ?? warehouseUnits * 0.25)})
+                </span>
+              )}
             </div>
             <form onSubmit={handleDeliver} className="space-y-3">
               <div className="flex gap-2">
@@ -863,8 +1065,11 @@ export default function PartnersClient({
                     Socio destinatario
                   </label>
                   <select
-                    value={deliveryPartnerId}
-                    onChange={(e) => setDeliveryPartnerId(e.target.value)}
+                    value={effectiveDeliveryPartnerId}
+                    onChange={(e) => {
+                      setDeliveryPartnerId(e.target.value);
+                      setDeliverFeedback(null);
+                    }}
                     className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3 py-2 text-xs"
                   >
                     {partners.map((p) => (
@@ -908,13 +1113,26 @@ export default function PartnersClient({
                   <input
                     type="number"
                     min={1}
+                    max={warehouseUnits !== null && warehouseUnits > 0 ? warehouseUnits : undefined}
                     required
                     value={deliveryUnits}
-                    onChange={(e) => setDeliveryUnits(e.target.value)}
+                    onChange={(e) => {
+                      setDeliveryUnits(e.target.value);
+                      setDeliverFeedback(null);
+                    }}
                     className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3 py-2 text-xs font-mono"
                   />
-                  <span className="text-[11px] font-mono text-[#6E5D4F]">
+                  <span
+                    className={`text-[11px] font-mono block mt-0.5 ${
+                      warehouseUnits !== null && Number(deliveryUnits || 0) > warehouseUnits
+                        ? "text-[#9E2A2B] font-semibold"
+                        : "text-[#6E5D4F]"
+                    }`}
+                  >
                     Total: {formatKg(Number(deliveryUnits || 0) * 0.25)}
+                    {warehouseUnits !== null && Number(deliveryUnits || 0) > warehouseUnits
+                      ? ` · Excede stock en bodega (${warehouseUnits})`
+                      : ""}
                   </span>
                 </div>
                 <div>
@@ -941,11 +1159,27 @@ export default function PartnersClient({
                 />
               </div>
 
+              {deliverFeedback && (
+                <div
+                  role={deliverFeedback.type === "ok" ? "status" : "alert"}
+                  className={`rounded-lg px-3 py-2 text-xs font-semibold border ${
+                    deliverFeedback.type === "ok"
+                      ? "bg-[#1E4D38]/10 border-[#1E4D38]/30 text-[#143326]"
+                      : "bg-[#9E2A2B]/10 border-[#9E2A2B]/30 text-[#9E2A2B]"
+                  }`}
+                >
+                  {deliverFeedback.text}
+                </div>
+              )}
+
               <button
                 type="submit"
-                className="w-full bg-[#143326] hover:bg-[#1E4D38] text-[#FAF6F0] font-semibold text-xs py-2.5 rounded-lg"
+                disabled={submittingDeliver || partners.length === 0}
+                className="w-full bg-[#143326] hover:bg-[#1E4D38] disabled:opacity-50 text-[#FAF6F0] font-semibold text-xs py-2.5 rounded-lg transition-colors"
               >
-                Registrar Entrega en Consignación
+                {submittingDeliver
+                  ? "Registrando entrega en consignación..."
+                  : "Registrar Entrega en Consignación"}
               </button>
             </form>
           </section>
@@ -969,8 +1203,11 @@ export default function PartnersClient({
                     Socio
                   </label>
                   <select
-                    value={settPartnerId}
-                    onChange={(e) => setSettPartnerId(e.target.value)}
+                    value={effectiveSettPartnerId}
+                    onChange={(e) => {
+                      setSettPartnerId(e.target.value);
+                      setSettlementFeedback(null);
+                    }}
                     className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3 py-2 text-xs"
                   >
                     {partners.map((p) => (
@@ -1045,16 +1282,95 @@ export default function PartnersClient({
                 </div>
               </div>
 
+              {settlementFeedback && (
+                <div
+                  role={settlementFeedback.type === "ok" ? "status" : "alert"}
+                  className={`rounded-lg px-3 py-2 text-xs font-semibold border ${
+                    settlementFeedback.type === "ok"
+                      ? "bg-[#1E4D38]/10 border-[#1E4D38]/30 text-[#143326]"
+                      : "bg-[#9E2A2B]/10 border-[#9E2A2B]/30 text-[#9E2A2B]"
+                  }`}
+                >
+                  {settlementFeedback.text}
+                </div>
+              )}
+
               <button
                 type="submit"
-                className="w-full bg-[#9E2A2B] hover:bg-[#7D2021] text-white font-semibold text-xs py-2.5 rounded-lg"
+                disabled={submittingSettlement}
+                className="w-full bg-[#9E2A2B] hover:bg-[#7D2021] disabled:opacity-50 text-white font-semibold text-xs py-2.5 rounded-lg transition-colors"
               >
-                Registrar Rendición
+                {submittingSettlement ? "Registrando rendición..." : "Registrar Rendición"}
               </button>
             </form>
           </section>
         )}
       </div>
+
+      {/* Consignment Deliveries History (Individual + Joint) */}
+      <section className="bg-[#FFFDF9] border border-[#DFD3C3] rounded-2xl p-5 space-y-3">
+        <h2 className="text-base font-bold text-[#143326]">
+          Historial de Entregas en Consignación ({recentConsignments.length})
+        </h2>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-[#DFD3C3] text-left font-mono uppercase text-[10px] text-[#6E5D4F]">
+                <th className="py-2 pr-3">Código / Fecha</th>
+                <th className="py-2 pr-3">Destinatario</th>
+                <th className="py-2 pr-3">Tipo</th>
+                <th className="py-2 pr-3 text-right">Cantidad</th>
+                <th className="py-2 pr-3">Motivo</th>
+                <th className="py-2">Estado</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#DFD3C3]/60">
+              {recentConsignments.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-6 text-center text-[#6E5D4F]">
+                    Aún no hay entregas en consignación registradas.
+                  </td>
+                </tr>
+              ) : (
+                recentConsignments.map((c) => (
+                  <tr key={c.id}>
+                    <td className="py-2.5 pr-3">
+                      <span className="font-mono font-bold text-[#143326] block">
+                        {c.consignmentCode}
+                      </span>
+                      <span className="font-mono text-[10px] text-[#6E5D4F]">
+                        {new Date(c.deliveredAt).toLocaleString("es-CL")}
+                      </span>
+                    </td>
+                    <td className="py-2.5 pr-3 font-semibold text-[#2A1B12]">
+                      {c.isJointDelivery
+                        ? c.jointPartnerNames.join(" y ")
+                        : c.partnerName || "-"}
+                    </td>
+                    <td className="py-2.5 pr-3">
+                      <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-[#FAF6F0] border border-[#DFD3C3] text-[#143326]">
+                        {c.isJointDelivery ? "CONJUNTA" : "INDIVIDUAL"}
+                      </span>
+                    </td>
+                    <td className="py-2.5 pr-3 text-right font-mono font-bold text-[#143326] whitespace-nowrap">
+                      {c.quantityUnits} u ({formatKg(c.weightKg)})
+                    </td>
+                    <td className="py-2.5 pr-3 text-[#4A3F35]">
+                      {c.reason}
+                      {c.observations ? (
+                        <span className="block text-[10px] text-[#6E5D4F]">
+                          {c.observations}
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="py-2.5 font-mono text-[10px]">{c.status}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       {/* Settlements History */}
       <section className="bg-[#FFFDF9] border border-[#DFD3C3] rounded-2xl p-5 space-y-3">

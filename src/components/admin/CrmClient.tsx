@@ -4,6 +4,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import { formatCLP, formatKg } from "@/lib/money";
 import type { CustomerDTO, PipelineStage } from "@/lib/services/crm";
 import { Download } from "lucide-react";
+import AdminFeedbackBanner from "./AdminFeedbackBanner";
 
 const PIPELINE_STAGES: Array<{ id: PipelineStage; label: string }> = [
   { id: "PROSPECTO", label: "Prospecto" },
@@ -68,14 +69,15 @@ export default function CrmClient() {
       setCustomers(cJson.customers || []);
       setPipelineCounts(cJson.pipelineCounts || {});
       if (cJson.sampleMetrics) setSampleMetrics(cJson.sampleMetrics);
-      if (!sampleCustomerId && cJson.customers?.[0]) {
-        setSampleCustomerId(cJson.customers[0].id);
+      const firstId = cJson.customers?.[0]?.id || "";
+      if (firstId) {
+        setSampleCustomerId((prev) => prev || firstId);
       }
     }
     if (sRes.ok) {
       setSamples((await sRes.json()).samples || []);
     }
-  }, [sampleCustomerId]);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -138,7 +140,7 @@ export default function CrmClient() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          customerId: sampleCustomerId,
+          customerId: sampleCustomerId || customers[0]?.id,
           quantityUnits: Number(sampleUnits),
           feedback: sampleFeedback || null,
         }),
@@ -190,17 +192,7 @@ export default function CrmClient() {
         </a>
       </div>
 
-      {msg && (
-        <div
-          className={`rounded-xl px-4 py-3 text-xs font-semibold border ${
-            msg.type === "ok"
-              ? "bg-[#1E4D38]/10 border-[#1E4D38]/30 text-[#143326]"
-              : "bg-[#9E2A2B]/10 border-[#9E2A2B]/30 text-[#9E2A2B]"
-          }`}
-        >
-          {msg.text}
-        </div>
-      )}
+      <AdminFeedbackBanner msg={msg} onDismiss={() => setMsg(null)} />
 
       {/* Pipeline Counters */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">

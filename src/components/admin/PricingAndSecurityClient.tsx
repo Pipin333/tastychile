@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { formatCLP } from "@/lib/money";
 import type { ActivePricingDTO, PricingHistoryItem } from "@/lib/services/pricing";
+import AdminFeedbackBanner from "./AdminFeedbackBanner";
 
 export default function PricingAndSecurityClient() {
   const [pricing, setPricing] = useState<ActivePricingDTO | null>(null);
@@ -260,17 +261,7 @@ export default function PricingAndSecurityClient() {
         </h1>
       </div>
 
-      {msg && (
-        <div
-          className={`rounded-xl px-4 py-3 text-xs font-semibold border ${
-            msg.type === "ok"
-              ? "bg-[#1E4D38]/10 border-[#1E4D38]/30 text-[#143326]"
-              : "bg-[#9E2A2B]/10 border-[#9E2A2B]/30 text-[#9E2A2B]"
-          }`}
-        >
-          {msg.text}
-        </div>
-      )}
+      <AdminFeedbackBanner msg={msg} onDismiss={() => setMsg(null)} />
 
       {/* Centralized Pricing Editor */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
