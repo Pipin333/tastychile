@@ -22,13 +22,21 @@ interface VolumeTier {
 function buildVolumeTiers(
   effectivePrice: number,
   regularPrice: number,
+  pack1kgPrice: number,
+  pack3kgPrice: number,
   isPromo: boolean
 ): VolumeTier[] {
-  const pct =
-    isPromo && regularPrice > effectivePrice
-      ? Math.round(((regularPrice - effectivePrice) / regularPrice) * 100)
-      : 0;
-  const badge = pct > 0 ? `-${pct}%` : "OFICIAL";
+  const pctFor = (price: number, regular: number) =>
+    regular > price ? Math.round(((regular - price) / regular) * 100) : 0;
+
+  const pct1 = isPromo ? pctFor(effectivePrice, regularPrice) : 0;
+  const regular1kg = regularPrice * 4;
+  const pct1kg = pctFor(pack1kgPrice, regular1kg);
+  const perBag1kg = Math.round(pack1kgPrice / 4);
+
+  const regular3kg = regularPrice * 12;
+  const pct3kg = pctFor(pack3kgPrice, regular3kg);
+  const perBag3kg = Math.round(pack3kgPrice / 12);
 
   return [
     {
@@ -37,7 +45,7 @@ function buildVolumeTiers(
       subtitle: "1 bolsa sellada de 250g",
       oldPrice: regularPrice,
       price: effectivePrice,
-      discountBadge: badge,
+      discountBadge: pct1 > 0 ? `-${pct1}%` : "OFICIAL",
       unitPriceLabel: isPromo
         ? `$${effectivePrice.toLocaleString("es-CL")} por bolsa (Normal $${regularPrice.toLocaleString("es-CL")})`
         : `$${effectivePrice.toLocaleString("es-CL")} por bolsa`,
@@ -47,20 +55,20 @@ function buildVolumeTiers(
       id: "marsellesa-1kg",
       name: "Pack 1 Kilo",
       subtitle: "4 bolsas de 250g · Envío gratis en Santiago",
-      oldPrice: regularPrice * 4,
-      price: effectivePrice * 4,
-      discountBadge: badge,
-      unitPriceLabel: `$${effectivePrice.toLocaleString("es-CL")} por bolsa · Envío gratis`,
+      oldPrice: regular1kg,
+      price: pack1kgPrice,
+      discountBadge: pct1kg > 0 ? `-${pct1kg}%` : "PACK 1 KG",
+      unitPriceLabel: `~$${perBag1kg.toLocaleString("es-CL")} por bolsa · Envío gratis`,
       bagsCount: "4 × 250g (1 kg)",
     },
     {
       id: "marsellesa-3kg",
       name: "Caja 3 Kilos",
       subtitle: "12 bolsas de 250g · Ideal para grupos, barras y oficinas",
-      oldPrice: regularPrice * 12,
-      price: effectivePrice * 12,
-      discountBadge: badge,
-      unitPriceLabel: `$${effectivePrice.toLocaleString("es-CL")} por bolsa · 12 bolsas`,
+      oldPrice: regular3kg,
+      price: pack3kgPrice,
+      discountBadge: pct3kg > 0 ? `-${pct3kg}%` : "CAJA 3 KG",
+      unitPriceLabel: `~$${perBag3kg.toLocaleString("es-CL")} por bolsa · Envío gratis`,
       bagsCount: "12 × 250g (3 kg)",
     },
   ];
@@ -71,38 +79,44 @@ interface GrindMethod {
   label: string;
   calib: string;
   description: string;
+  comingSoon?: boolean;
 }
 
 const GRIND_METHODS: GrindMethod[] = [
   {
     id: "Grano Entero",
     label: "Grano Entero",
-    calib: "Sin moler",
-    description: "Si tienes molinillo en casa o en tu cafetería.",
+    calib: "Sin moler · Disponible hoy",
+    description: "Bolsas selladas con válvula desgasificadora para conservar el aroma.",
+    comingSoon: false,
   },
   {
     id: "Moka Italiana (Fina)",
     label: "Cafetera Italiana (Moka)",
     calib: "Molienda Fina",
     description: "Para la clásica cafetera italiana de cocina.",
+    comingSoon: true,
   },
   {
     id: "Prensa Francesa (Gruesa)",
     label: "Prensa Francesa",
     calib: "Molienda Gruesa",
     description: "Para émbolo o infusión directa con cuerpo suave.",
+    comingSoon: true,
   },
   {
     id: "Espresso de Barra (Extra Fina)",
     label: "Máquina de Espresso",
     calib: "Molienda Extra Fina",
     description: "Para máquinas de brazo o portafiltro de casa y barra.",
+    comingSoon: true,
   },
   {
     id: "Filtro V60 / Goteo (Media)",
     label: "Filtro / Cafetera Eléctrica",
     calib: "Molienda Media",
     description: "Para V60, Chemex o cafetera eléctrica de goteo.",
+    comingSoon: true,
   },
 ];
 
@@ -119,7 +133,14 @@ interface CartItem {
   quantity: number;
 }
 
-function MethodIcon({ methodId }: { methodId: string }) {
+function MethodIcon({
+  methodId,
+  disabled = false,
+}: {
+  methodId: string;
+  disabled?: boolean;
+}) {
+  const colorClass = disabled ? "text-[#6E5D4F]" : "text-[#9E2A2B]";
   if (methodId.startsWith("Moka")) {
     return (
       <svg
@@ -127,7 +148,7 @@ function MethodIcon({ methodId }: { methodId: string }) {
         fill="none"
         stroke="currentColor"
         strokeWidth="1.6"
-        className="w-7 h-8 text-[#9E2A2B]"
+        className={`w-7 h-8 ${colorClass}`}
         aria-hidden="true"
       >
         <circle cx="20" cy="4" r="2" />
@@ -147,7 +168,7 @@ function MethodIcon({ methodId }: { methodId: string }) {
         fill="none"
         stroke="currentColor"
         strokeWidth="1.6"
-        className="w-7 h-8 text-[#9E2A2B]"
+        className={`w-7 h-8 ${colorClass}`}
         aria-hidden="true"
       >
         <circle cx="20" cy="4" r="2.5" />
@@ -166,7 +187,7 @@ function MethodIcon({ methodId }: { methodId: string }) {
         fill="none"
         stroke="currentColor"
         strokeWidth="1.6"
-        className="w-7 h-8 text-[#9E2A2B]"
+        className={`w-7 h-8 ${colorClass}`}
         aria-hidden="true"
       >
         <path d="M8 14 L28 14 L26 26 L10 26 Z" />
@@ -184,7 +205,7 @@ function MethodIcon({ methodId }: { methodId: string }) {
         fill="none"
         stroke="currentColor"
         strokeWidth="1.6"
-        className="w-7 h-8 text-[#9E2A2B]"
+        className={`w-7 h-8 ${colorClass}`}
         aria-hidden="true"
       >
         <path d="M8 10 L32 10 L22 28 L18 28 Z" />
@@ -200,7 +221,7 @@ function MethodIcon({ methodId }: { methodId: string }) {
       fill="none"
       stroke="currentColor"
       strokeWidth="1.6"
-      className="w-7 h-8 text-[#9E2A2B]"
+      className={`w-7 h-8 ${colorClass}`}
       aria-hidden="true"
     >
       <ellipse cx="20" cy="24" rx="10" ry="14" />
@@ -213,9 +234,11 @@ export default function ClubPage() {
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
   const stepContainerRef = useRef<HTMLDivElement>(null);
 
-  // Live centralized pricing synchronized from /api/public/catalog
+  // Live centralized pricing + volume tiers synchronized from /api/public/catalog
   const [effectiveUnitPrice, setEffectiveUnitPrice] = useState<number>(13990);
   const [regularUnitPrice, setRegularUnitPrice] = useState<number>(17990);
+  const [pack1kgPrice, setPack1kgPrice] = useState<number>(49990);
+  const [pack3kgPrice, setPack3kgPrice] = useState<number>(129990);
   const [isPromoActive, setIsPromoActive] = useState<boolean>(true);
 
   useEffect(() => {
@@ -225,6 +248,12 @@ export default function ClubPage() {
         if (data?.product) {
           setEffectiveUnitPrice(data.product.effectivePriceClp);
           setRegularUnitPrice(data.product.regularPriceClp);
+          if (typeof data.product.pack1kgPriceClp === "number") {
+            setPack1kgPrice(data.product.pack1kgPriceClp);
+          }
+          if (typeof data.product.pack3kgPriceClp === "number") {
+            setPack3kgPrice(data.product.pack3kgPriceClp);
+          }
           setIsPromoActive(Boolean(data.product.isPromoEffective));
         }
       })
@@ -232,8 +261,15 @@ export default function ClubPage() {
   }, []);
 
   const VOLUME_TIERS = useMemo(
-    () => buildVolumeTiers(effectiveUnitPrice, regularUnitPrice, isPromoActive),
-    [effectiveUnitPrice, regularUnitPrice, isPromoActive]
+    () =>
+      buildVolumeTiers(
+        effectiveUnitPrice,
+        regularUnitPrice,
+        pack1kgPrice,
+        pack3kgPrice,
+        isPromoActive
+      ),
+    [effectiveUnitPrice, regularUnitPrice, pack1kgPrice, pack3kgPrice, isPromoActive]
   );
 
   // Active coffee configuration
@@ -280,7 +316,13 @@ export default function ClubPage() {
     0
   );
   const totalSavings = normalSubtotal - subtotal;
-  const shipping = subtotal >= 39990 || subtotal === 0 ? 0 : 3900;
+  const totalCartBags = cart.reduce((sum, item) => {
+    const bagsPerTier =
+      item.tierId === "marsellesa-3kg" ? 12 : item.tierId === "marsellesa-1kg" ? 4 : 1;
+    return sum + bagsPerTier * item.quantity;
+  }, 0);
+  const shipping =
+    subtotal === 0 || totalCartBags >= 4 || subtotal >= pack1kgPrice ? 0 : 3900;
   const total = subtotal + shipping;
   const totalCartUnits = cart.reduce((sum, item) => sum + item.quantity, 0);
 
@@ -402,7 +444,7 @@ export default function ClubPage() {
       setOrderSuccess({
         orderNumber: result.orderNumber,
         customerName: name,
-        total,
+        total: typeof result.total === "number" ? result.total : total,
         phone,
         email,
         emailDiagnostic: result.emailStatus?.diagnostic || null,
@@ -431,11 +473,12 @@ export default function ClubPage() {
                 Marsellesa de Altura · Tingo María (87.0 SCA)
               </p>
               <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-[#143326] leading-tight mb-2 sm:mb-3">
-                Pide tu café en grano o con molienda a medida.
+                Pide tu café de especialidad en grano entero.
               </h1>
               <p className="text-xs sm:text-base text-[#4A3F35] leading-relaxed">
-                Arma tu pedido eligiendo tamaño y molienda. Puedes sumar
-                múltiples variedades en un solo carrito.
+                Arma tu pedido eligiendo formato (250g, Pack 1 kg o Caja 3 kg) en
+                bolsas selladas con válvula. Molienda a medida disponible
+                próximamente.
               </p>
             </div>
             <div className="lg:col-span-5 hidden sm:block">
@@ -581,7 +624,7 @@ export default function ClubPage() {
                           2
                         </span>
                         <span className="font-bold text-[11px] sm:text-sm truncate">
-                          2. Molienda
+                          2. Presentación
                         </span>
                       </div>
                       <span
@@ -680,7 +723,7 @@ export default function ClubPage() {
                           1. Elige tu formato
                         </h2>
                         <p className="text-xs sm:text-sm text-[#4A3F35] mt-1">
-                          Marsellesa de Altura (87.0 SCA). Selecciona el tamaño que prefieras:
+                          Marsellesa de Altura (87.0 SCA). Mientras mayor el formato, mejor el precio por kilo:
                         </p>
                       </div>
 
@@ -713,13 +756,15 @@ export default function ClubPage() {
                               <span className="block text-sm font-bold text-[#143326] mb-0.5">
                                 {tier.name}
                               </span>
-                              <div className="flex items-baseline gap-1.5">
+                              <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
                                 <span className="font-mono text-base font-bold text-[#2A1B12]">
                                   ${tier.price.toLocaleString("es-CL")}
                                 </span>
-                                <span className="font-mono text-[11px] text-[#6E5D4F] line-through">
-                                  ${tier.oldPrice.toLocaleString("es-CL")}
-                                </span>
+                                {tier.oldPrice > tier.price && (
+                                  <span className="font-mono text-[11px] text-[#6E5D4F] line-through">
+                                    ${tier.oldPrice.toLocaleString("es-CL")}
+                                  </span>
+                                )}
                               </div>
                               <span className="block text-[10px] text-[#6E5D4F] mt-1">
                                 {tier.unitPriceLabel}
@@ -776,13 +821,13 @@ export default function ClubPage() {
                           onClick={() => goToStep(2)}
                           className="w-full bg-[#9E2A2B] hover:bg-[#7D2021] text-white font-bold py-4 px-6 rounded-xl text-base shadow-md flex items-center justify-center gap-2 transition-all active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#143326]"
                         >
-                          <span>Continuar a Molienda ({activeTier.name})</span>
+                          <span>Continuar a Presentación ({activeTier.name})</span>
                           <span aria-hidden="true" className="text-lg">
                             →
                           </span>
                         </button>
                         <p className="text-center text-xs text-[#6E5D4F] mt-2">
-                          En el siguiente paso podrás elegir si lo quieres en grano o molido según tu cafetera.
+                          Disponible en grano entero sellado con válvula (moliendas a medida próximamente).
                         </p>
                       </div>
                     </section>
@@ -801,47 +846,73 @@ export default function ClubPage() {
                             onClick={() => goToStep(1)}
                             className="text-xs text-[#9E2A2B] font-semibold hover:underline"
                           >
-                            ← Cambiar a {activeTier.name}
+                            ← Cambiar formato ({activeTier.name})
                           </button>
                         </div>
                         <h2 className="text-xl sm:text-2xl font-bold text-[#143326]">
                           2. ¿Cómo preparas este café?
                         </h2>
                         <p className="text-xs sm:text-sm text-[#4A3F35] mt-1">
-                          Moleremos tu {activeTier.name} a la medida exacta antes de despachar, o en grano entero con válvula:
+                          Actualmente despachamos tu {activeTier.name} exclusivamente en{" "}
+                          <strong className="text-[#143326]">grano entero con válvula</strong>.
+                          Las opciones con molienda a medida estarán disponibles próximamente:
                         </p>
                       </div>
 
-                      {/* 5 Grind Cards */}
+                      {/* 5 Grind Cards (Grano Entero active; all ground types disabled with Próximamente) */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {GRIND_METHODS.map((method) => {
-                          const isActive = selectedGrind === method.id;
+                          const isDisabled = Boolean(method.comingSoon);
+                          const isActive = !isDisabled && selectedGrind === method.id;
                           return (
                             <button
                               key={method.id}
                               type="button"
-                              onClick={() => setSelectedGrind(method.id)}
+                              disabled={isDisabled}
+                              aria-disabled={isDisabled}
+                              onClick={() => {
+                                if (!isDisabled) setSelectedGrind(method.id);
+                              }}
                               className={`text-left rounded-xl p-3 border flex items-start gap-3 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9E2A2B] ${
-                                isActive
+                                isDisabled
+                                  ? "bg-[#FAF6F0]/75 border-[#DFD3C3]/80 opacity-60 cursor-not-allowed"
+                                  : isActive
                                   ? "bg-[#EFE4D2] border-[#9E2A2B] ring-2 ring-[#9E2A2B] shadow-sm"
                                   : "bg-[#FFFDF9] border-[#DFD3C3] hover:bg-[#F3ECE1]"
                               }`}
                             >
                               <div className="p-1.5 rounded-lg bg-[#FAF6F0] border border-[#DFD3C3] flex-shrink-0">
-                                <MethodIcon methodId={method.id} />
+                                <MethodIcon
+                                  methodId={method.id}
+                                  disabled={isDisabled}
+                                />
                               </div>
-                              <div className="flex-grow">
-                                <div className="flex items-center justify-between">
-                                  <span className="block text-xs font-bold text-[#143326]">
+                              <div className="flex-grow min-w-0">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span
+                                    className={`block text-xs font-bold ${
+                                      isDisabled ? "text-[#4A3F35]" : "text-[#143326]"
+                                    }`}
+                                  >
                                     {method.label}
                                   </span>
-                                  {isActive && (
-                                    <span className="font-mono text-[9px] font-bold bg-[#9E2A2B] text-white px-1 py-0.5 rounded">
-                                      ✓ Elegida
+                                  {isDisabled ? (
+                                    <span className="font-mono text-[9px] font-bold uppercase tracking-wide bg-[#EFE4D2] text-[#6E5D4F] border border-[#D8C3A5] px-1.5 py-0.5 rounded whitespace-nowrap">
+                                      Próximamente
                                     </span>
+                                  ) : (
+                                    isActive && (
+                                      <span className="font-mono text-[9px] font-bold bg-[#9E2A2B] text-white px-1.5 py-0.5 rounded whitespace-nowrap">
+                                        ✓ Elegida
+                                      </span>
+                                    )
                                   )}
                                 </div>
-                                <span className="block font-mono text-[10px] text-[#9E2A2B] font-semibold mb-0.5">
+                                <span
+                                  className={`block font-mono text-[10px] font-semibold mb-0.5 ${
+                                    isDisabled ? "text-[#6E5D4F]" : "text-[#9E2A2B]"
+                                  }`}
+                                >
                                   {method.calib}
                                 </span>
                                 <span className="block text-[11px] text-[#4A3F35] leading-snug">
@@ -864,7 +935,7 @@ export default function ClubPage() {
                             }}
                             className="w-full bg-[#143326] hover:bg-[#1E4D38] text-white font-bold py-3.5 px-4 rounded-xl text-sm shadow-sm flex items-center justify-center gap-1.5 transition-all active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9E2A2B]"
                           >
-                            <span>+ Agregar y sumar otro café</span>
+                            <span>+ Agregar y sumar otro formato</span>
                           </button>
 
                           <button
@@ -1026,7 +1097,8 @@ export default function ClubPage() {
                       <form onSubmit={handleOrderSubmit} className="space-y-4">
                         <div className="bg-[#EFE4D2] border border-[#D8C3A5] rounded-lg px-3.5 py-2.5 text-xs text-[#143326]">
                           <strong>Despacho en bicimensajería:</strong> Tarifa
-                          plana de $3.900 (gratis sobre $39.990) a las 35 comunas
+                          plana de $3.900 (gratis desde Pack 1 kg · $
+                          {pack1kgPrice.toLocaleString("es-CL")}) a las 35 comunas
                           del Gran Santiago urbano mediante Pantera Courier.
                         </div>
 
@@ -1344,7 +1416,7 @@ export default function ClubPage() {
                             onClick={() => goToStep(2)}
                             className="w-full bg-[#9E2A2B] hover:bg-[#7D2021] text-white font-semibold py-3 px-4 rounded-xl text-sm transition-colors flex items-center justify-center gap-2 shadow-sm"
                           >
-                            <span>Elegir Molienda</span>
+                            <span>Confirmar Presentación</span>
                             <span>→</span>
                           </button>
                         )}
@@ -1389,7 +1461,7 @@ export default function ClubPage() {
                       onClick={() => goToStep(2)}
                       className="bg-[#9E2A2B] hover:bg-[#7D2021] text-white text-xs font-bold py-2.5 px-4 rounded-lg shadow-sm flex items-center gap-1.5 active:scale-95 transition-all"
                     >
-                      <span>Elegir Molienda</span>
+                      <span>Confirmar Presentación</span>
                       <span aria-hidden="true">→</span>
                     </button>
                   )}

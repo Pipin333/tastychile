@@ -27,7 +27,7 @@ export default function Navbar() {
           <strong className="text-[#F5DEB3] font-semibold">
             Región Metropolitana de Santiago
           </strong>{" "}
-          · Envío gratis desde Pack 1 kg ($39.990)
+          · Envío gratis desde Pack 1 kg (4 × 250g)
         </p>
       </div>
 

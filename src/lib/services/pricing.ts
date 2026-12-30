@@ -2,9 +2,13 @@ import type { PoolClient } from "pg";
 import { query, withTransaction } from "@/lib/db";
 import { logAudit, type SessionUser } from "@/lib/auth";
 import { DomainError } from "@/lib/domain-errors";
-import { roundCLP } from "@/lib/money";
+import { roundCLP, roundMoney } from "@/lib/money";
 
 export const PRIMARY_PRODUCT_SKU = "SAR-MARS-250G";
+export const DEFAULT_PACK_1KG_PRICE_CLP = 49990;
+export const DEFAULT_PACK_3KG_PRICE_CLP = 129990;
+
+export type PricingTierCode = "UNIT_250G" | "PACK_1KG" | "PACK_3KG";
 
 export interface ActivePricingDTO {
   productId: string;
@@ -20,6 +24,15 @@ export interface ActivePricingDTO {
   effectivePriceClp: number;
   savingsClp: number;
   discountPercent: number;
+  /** Optional centralized closed prices for volume packs (4x250g = 1kg, 12x250g = 3kg) */
+  pack1kgPriceClp: number | null;
+  pack3kgPriceClp: number | null;
+  pack1kgRegularPriceClp: number;
+  pack3kgRegularPriceClp: number;
+  pack1kgEffectivePriceClp: number;
+  pack3kgEffectivePriceClp: number;
+  pack1kgDiscountPercent: number;
+  pack3kgDiscountPercent: number;
   currency: string;
   includesIva: boolean;
   updatedAt: string;
@@ -33,6 +46,10 @@ export interface PricingHistoryItem {
   newPromoPriceClp: number | null;
   previousPromoActive: boolean | null;
   newPromoActive: boolean;
+  previousPack1kgPriceClp: number | null;
+  newPack1kgPriceClp: number | null;
+  previousPack3kgPriceClp: number | null;
+  newPack3kgPriceClp: number | null;
   promoStartsAt: string | null;
   promoEndsAt: string | null;
   reason: string | null;
@@ -67,7 +84,64 @@ export function evaluatePromoEffective(
 }
 
 /**
- * Fetches the centralized single-price policy for a product (defaults to Marsellesa 250g).
+ * Resolves the exact centralized line total and effective unit price for a sale item
+ * according to the official tier (single 250g bag, Pack 1kg = 4 bags, Caja 3kg = 12 bags).
+ */
+export function resolveSaleLinePricing(
+  quantityUnits: number,
+  pricing: ActivePricingDTO,
+  tierCode?: PricingTierCode
+): {
+  lineTotalClp: number;
+  unitPriceClp: number;
+  promoApplied: boolean;
+} {
+  if (tierCode === "PACK_1KG") {
+    if (quantityUnits % 4 !== 0) {
+      throw new DomainError(
+        "La tarifa Pack 1 Kilo requiere múltiplos de 4 bolsas de 250g.",
+        400,
+        "INVALID_TIER_QUANTITY"
+      );
+    }
+    const packs = quantityUnits / 4;
+    const lineTotalClp = roundMoney(pricing.pack1kgEffectivePriceClp * packs);
+    const unitPriceClp = roundMoney(lineTotalClp / quantityUnits);
+    return {
+      lineTotalClp,
+      unitPriceClp,
+      promoApplied: lineTotalClp < roundMoney(pricing.regularPriceClp * quantityUnits),
+    };
+  }
+
+  if (tierCode === "PACK_3KG") {
+    if (quantityUnits % 12 !== 0) {
+      throw new DomainError(
+        "La tarifa Caja 3 Kilos requiere múltiplos de 12 bolsas de 250g.",
+        400,
+        "INVALID_TIER_QUANTITY"
+      );
+    }
+    const packs = quantityUnits / 12;
+    const lineTotalClp = roundMoney(pricing.pack3kgEffectivePriceClp * packs);
+    const unitPriceClp = roundMoney(lineTotalClp / quantityUnits);
+    return {
+      lineTotalClp,
+      unitPriceClp,
+      promoApplied: lineTotalClp < roundMoney(pricing.regularPriceClp * quantityUnits),
+    };
+  }
+
+  const lineTotalClp = roundMoney(pricing.effectivePriceClp * quantityUnits);
+  return {
+    lineTotalClp,
+    unitPriceClp: pricing.effectivePriceClp,
+    promoApplied: pricing.isPromoEffective,
+  };
+}
+
+/**
+ * Fetches the centralized single-price + volume-tier policy for a product (defaults to Marsellesa 250g).
  */
 export async function getActivePricing(
   skuOrProductId: string = PRIMARY_PRODUCT_SKU,
@@ -88,6 +162,8 @@ export async function getActivePricing(
     promo_active: boolean;
     promo_starts_at: Date | null;
     promo_ends_at: Date | null;
+    pack_1kg_price_clp: string | null;
+    pack_3kg_price_clp: string | null;
     currency: string;
     includes_iva: boolean;
     updated_at: Date;
@@ -102,6 +178,8 @@ export async function getActivePricing(
        pp.promo_active,
        pp.promo_starts_at,
        pp.promo_ends_at,
+       pp.pack_1kg_price_clp,
+       pp.pack_3kg_price_clp,
        pp.currency,
        pp.includes_iva,
        pp.updated_at
@@ -142,6 +220,35 @@ export async function getActivePricing(
       ? Math.round((savingsClp / regularPriceClp) * 100)
       : 0;
 
+  const pack1kgPriceClp =
+    row.pack_1kg_price_clp !== null ? roundCLP(row.pack_1kg_price_clp) : null;
+  const pack3kgPriceClp =
+    row.pack_3kg_price_clp !== null ? roundCLP(row.pack_3kg_price_clp) : null;
+
+  const pack1kgRegularPriceClp = regularPriceClp * 4;
+  const pack3kgRegularPriceClp = regularPriceClp * 12;
+  const pack1kgEffectivePriceClp =
+    pack1kgPriceClp !== null ? pack1kgPriceClp : effectivePriceClp * 4;
+  const pack3kgEffectivePriceClp =
+    pack3kgPriceClp !== null ? pack3kgPriceClp : effectivePriceClp * 12;
+
+  const pack1kgDiscountPercent =
+    pack1kgRegularPriceClp > 0 && pack1kgEffectivePriceClp < pack1kgRegularPriceClp
+      ? Math.round(
+          ((pack1kgRegularPriceClp - pack1kgEffectivePriceClp) /
+            pack1kgRegularPriceClp) *
+            100
+        )
+      : 0;
+  const pack3kgDiscountPercent =
+    pack3kgRegularPriceClp > 0 && pack3kgEffectivePriceClp < pack3kgRegularPriceClp
+      ? Math.round(
+          ((pack3kgRegularPriceClp - pack3kgEffectivePriceClp) /
+            pack3kgRegularPriceClp) *
+            100
+        )
+      : 0;
+
   return {
     productId: row.product_id,
     sku: row.sku,
@@ -156,6 +263,14 @@ export async function getActivePricing(
     effectivePriceClp,
     savingsClp,
     discountPercent,
+    pack1kgPriceClp,
+    pack3kgPriceClp,
+    pack1kgRegularPriceClp,
+    pack3kgRegularPriceClp,
+    pack1kgEffectivePriceClp,
+    pack3kgEffectivePriceClp,
+    pack1kgDiscountPercent,
+    pack3kgDiscountPercent,
     currency: row.currency,
     includesIva: row.includes_iva,
     updatedAt: row.updated_at.toISOString(),
@@ -177,6 +292,10 @@ export async function getPricingHistory(
     new_promo_price_clp: string | null;
     previous_promo_active: boolean | null;
     new_promo_active: boolean;
+    previous_pack_1kg_price_clp: string | null;
+    new_pack_1kg_price_clp: string | null;
+    previous_pack_3kg_price_clp: string | null;
+    new_pack_3kg_price_clp: string | null;
     promo_starts_at: Date | null;
     promo_ends_at: Date | null;
     reason: string | null;
@@ -192,6 +311,10 @@ export async function getPricingHistory(
        ph.new_promo_price_clp,
        ph.previous_promo_active,
        ph.new_promo_active,
+       ph.previous_pack_1kg_price_clp,
+       ph.new_pack_1kg_price_clp,
+       ph.previous_pack_3kg_price_clp,
+       ph.new_pack_3kg_price_clp,
        ph.promo_starts_at,
        ph.promo_ends_at,
        ph.reason,
@@ -222,6 +345,22 @@ export async function getPricingHistory(
       r.new_promo_price_clp !== null ? roundCLP(r.new_promo_price_clp) : null,
     previousPromoActive: r.previous_promo_active,
     newPromoActive: r.new_promo_active,
+    previousPack1kgPriceClp:
+      r.previous_pack_1kg_price_clp !== null
+        ? roundCLP(r.previous_pack_1kg_price_clp)
+        : null,
+    newPack1kgPriceClp:
+      r.new_pack_1kg_price_clp !== null
+        ? roundCLP(r.new_pack_1kg_price_clp)
+        : null,
+    previousPack3kgPriceClp:
+      r.previous_pack_3kg_price_clp !== null
+        ? roundCLP(r.previous_pack_3kg_price_clp)
+        : null,
+    newPack3kgPriceClp:
+      r.new_pack_3kg_price_clp !== null
+        ? roundCLP(r.new_pack_3kg_price_clp)
+        : null,
     promoStartsAt: r.promo_starts_at ? r.promo_starts_at.toISOString() : null,
     promoEndsAt: r.promo_ends_at ? r.promo_ends_at.toISOString() : null,
     reason: r.reason,
@@ -236,6 +375,8 @@ export interface UpdatePricingInput {
   regularPriceClp: number;
   promoPriceClp: number | null;
   promoActive: boolean;
+  pack1kgPriceClp?: number | null;
+  pack3kgPriceClp?: number | null;
   promoStartsAt?: string | null;
   promoEndsAt?: string | null;
   reason?: string;
@@ -321,21 +462,73 @@ export async function updatePricingPolicy(
       client
     );
 
+    const nextPack1kg =
+      input.pack1kgPriceClp === undefined
+        ? current.pack1kgPriceClp
+        : input.pack1kgPriceClp === null
+          ? null
+          : roundCLP(input.pack1kgPriceClp);
+
+    const nextPack3kg =
+      input.pack3kgPriceClp === undefined
+        ? current.pack3kgPriceClp
+        : input.pack3kgPriceClp === null
+          ? null
+          : roundCLP(input.pack3kgPriceClp);
+
+    if (nextPack1kg !== null) {
+      if (!Number.isFinite(nextPack1kg) || nextPack1kg <= 0) {
+        throw new DomainError(
+          "El precio del Pack 1 Kilo debe ser mayor a $0 CLP.",
+          400,
+          "INVALID_TIER_PRICE"
+        );
+      }
+      if (nextPack1kg > regularPriceClp * 4) {
+        throw new DomainError(
+          "El precio del Pack 1 Kilo no puede superar el valor regular de 4 bolsas.",
+          400,
+          "TIER_EXCEEDS_REGULAR"
+        );
+      }
+    }
+
+    if (nextPack3kg !== null) {
+      if (!Number.isFinite(nextPack3kg) || nextPack3kg <= 0) {
+        throw new DomainError(
+          "El precio de la Caja 3 Kilos debe ser mayor a $0 CLP.",
+          400,
+          "INVALID_TIER_PRICE"
+        );
+      }
+      if (nextPack3kg > regularPriceClp * 12) {
+        throw new DomainError(
+          "El precio de la Caja 3 Kilos no puede superar el valor regular de 12 bolsas.",
+          400,
+          "TIER_EXCEEDS_REGULAR"
+        );
+      }
+    }
+
     await query(
       `UPDATE pricing_policies
        SET
          regular_price_clp = $1,
          promo_price_clp = $2,
          promo_active = $3,
-         promo_starts_at = $4,
-         promo_ends_at = $5,
-         updated_by = $6,
+         pack_1kg_price_clp = $4,
+         pack_3kg_price_clp = $5,
+         promo_starts_at = $6,
+         promo_ends_at = $7,
+         updated_by = $8,
          updated_at = NOW()
-       WHERE product_id = $7`,
+       WHERE product_id = $9`,
       [
         regularPriceClp,
         promoPriceClp,
         input.promoActive,
+        nextPack1kg,
+        nextPack3kg,
         startsAt ? startsAt.toISOString() : null,
         endsAt ? endsAt.toISOString() : null,
         actor.id,
@@ -353,12 +546,16 @@ export async function updatePricingPolicy(
          new_promo_price_clp,
          previous_promo_active,
          new_promo_active,
+         previous_pack_1kg_price_clp,
+         new_pack_1kg_price_clp,
+         previous_pack_3kg_price_clp,
+         new_pack_3kg_price_clp,
          promo_starts_at,
          promo_ends_at,
          reason,
          changed_by
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
       [
         current.productId,
         current.regularPriceClp,
@@ -367,6 +564,10 @@ export async function updatePricingPolicy(
         promoPriceClp,
         current.promoActive,
         input.promoActive,
+        current.pack1kgPriceClp,
+        nextPack1kg,
+        current.pack3kgPriceClp,
+        nextPack3kg,
         startsAt ? startsAt.toISOString() : null,
         endsAt ? endsAt.toISOString() : null,
         input.reason?.trim() || "Actualización de política comercial",
@@ -388,12 +589,16 @@ export async function updatePricingPolicy(
           promoPriceClp: current.promoPriceClp,
           promoActive: current.promoActive,
           effectivePriceClp: current.effectivePriceClp,
+          pack1kgPriceClp: current.pack1kgPriceClp,
+          pack3kgPriceClp: current.pack3kgPriceClp,
         },
         afterData: {
           regularPriceClp: updated.regularPriceClp,
           promoPriceClp: updated.promoPriceClp,
           promoActive: updated.promoActive,
           effectivePriceClp: updated.effectivePriceClp,
+          pack1kgPriceClp: updated.pack1kgPriceClp,
+          pack3kgPriceClp: updated.pack3kgPriceClp,
         },
         metadata: { reason: input.reason ?? null },
         ipAddress: ipAddress ?? null,

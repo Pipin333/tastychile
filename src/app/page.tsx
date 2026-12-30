@@ -228,8 +228,8 @@ export default async function Home() {
                     <div>
                       <span className="font-mono text-[11px] uppercase tracking-wider text-[#6E5D4F] block">
                         {product.isPromoEffective
-                          ? "Precio Promocional Vigente (IVA incluido)"
-                          : "Precio Vigente (IVA incluido)"}
+                          ? "Precio Promocional Vigente · 250g (IVA incluido)"
+                          : "Precio Vigente · 250g (IVA incluido)"}
                       </span>
                       <div className="flex items-baseline gap-3 mt-1">
                         <span
@@ -251,7 +251,7 @@ export default async function Home() {
 
                     <div className="text-right">
                       <span className="font-mono text-xs text-[#2A1B12] font-semibold block">
-                        Peso neto: {product.unitWeightGrams} g
+                        Grano entero · 250 g
                       </span>
                       {product.isPromoEffective && product.savingsClp > 0 && (
                         <span className="inline-block mt-1 font-mono text-[11px] font-bold bg-[#9E2A2B] text-white px-2.5 py-0.5 rounded">
@@ -260,6 +260,91 @@ export default async function Home() {
                       )}
                     </div>
                   </div>
+
+                  {/* Volume Tiers synced from centralized pricing policy */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                    <Link
+                      href="/club"
+                      className="bg-[#FAF6F0] hover:bg-[#F3ECE1] border border-[#DFD3C3] rounded-xl p-3 transition-colors"
+                    >
+                      <span className="font-mono text-[10px] uppercase text-[#6E5D4F] block">
+                        1 Bolsa · 250g
+                      </span>
+                      <span className="font-mono text-base font-bold text-[#143326] block mt-0.5">
+                        {formatCLP(product.effectivePriceClp)}
+                      </span>
+                      <span className="text-[11px] text-[#6E5D4F] block">
+                        Grano entero sellado
+                      </span>
+                    </Link>
+
+                    <Link
+                      href="/club"
+                      className="bg-[#FAF6F0] hover:bg-[#F3ECE1] border border-[#1E4D38]/35 rounded-xl p-3 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-mono text-[10px] uppercase text-[#1E4D38] font-semibold">
+                          Pack 1 Kilo (4×250g)
+                        </span>
+                        {product.pack1kgDiscountPercent > 0 && (
+                          <span className="font-mono text-[9px] font-bold bg-[#9E2A2B] text-white px-1.5 py-0.5 rounded">
+                            -{product.pack1kgDiscountPercent}%
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 mt-0.5">
+                        <span
+                          data-testid="public-pack-1kg-price"
+                          className="font-mono text-base font-bold text-[#143326]"
+                        >
+                          {formatCLP(product.pack1kgPriceClp)}
+                        </span>
+                        {product.pack1kgRegularPriceClp > product.pack1kgPriceClp && (
+                          <span className="font-mono text-[10px] text-[#6E5D4F] line-through">
+                            {formatCLP(product.pack1kgRegularPriceClp)}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-[#1E4D38] font-medium block mt-0.5">
+                        Envío gratis en Santiago
+                      </span>
+                    </Link>
+
+                    <Link
+                      href="/club"
+                      className="bg-[#FAF6F0] hover:bg-[#F3ECE1] border border-[#9E2A2B]/35 rounded-xl p-3 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-mono text-[10px] uppercase text-[#9E2A2B] font-semibold">
+                          Caja 3 Kilos (12×250g)
+                        </span>
+                        {product.pack3kgDiscountPercent > 0 && (
+                          <span className="font-mono text-[9px] font-bold bg-[#9E2A2B] text-white px-1.5 py-0.5 rounded shrink-0">
+                            -{product.pack3kgDiscountPercent}%
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 mt-0.5">
+                        <span
+                          data-testid="public-pack-3kg-price"
+                          className="font-mono text-base font-bold text-[#143326]"
+                        >
+                          {formatCLP(product.pack3kgPriceClp)}
+                        </span>
+                        {product.pack3kgRegularPriceClp > product.pack3kgPriceClp && (
+                          <span className="font-mono text-[10px] text-[#6E5D4F] line-through">
+                            {formatCLP(product.pack3kgRegularPriceClp)}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-[#1E4D38] font-medium block mt-0.5">
+                        Mejor precio · Envío gratis
+                      </span>
+                    </Link>
+                  </div>
+                  <p className="text-[11px] text-[#6E5D4F]">
+                    Actualmente despachamos en <strong>grano entero</strong> con válvula desgasificadora (moliendas a medida disponibles próximamente).
+                  </p>
                 </div>
 
                 <div className="flex flex-col sm:flex-row gap-3">

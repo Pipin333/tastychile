@@ -39,6 +39,8 @@ export default function SalesClient({
   const [partners, setPartners] = useState<Array<{ id: string; name: string }>>([]);
   const [customers, setCustomers] = useState<Array<{ id: string; commercialName: string; isB2B: boolean }>>([]);
   const [activePrice, setActivePrice] = useState<number>(13990);
+  const [pack1kgPrice, setPack1kgPrice] = useState<number>(49990);
+  const [pack3kgPrice, setPack3kgPrice] = useState<number>(129990);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
@@ -50,6 +52,7 @@ export default function SalesClient({
   const [partnerId, setPartnerId] = useState(userPartnerId || "");
   const [customerId, setCustomerId] = useState("");
   const [customerName, setCustomerName] = useState("");
+  const [tierCode, setTierCode] = useState<"UNIT_250G" | "PACK_1KG" | "PACK_3KG">("UNIT_250G");
   const [quantityUnits, setQuantityUnits] = useState("1");
   const [grind, setGrind] = useState("Grano Entero");
   const [status, setStatus] = useState("CONFIRMADO");
@@ -77,6 +80,8 @@ export default function SalesClient({
       if (prRes.ok) {
         const pr = await prRes.json();
         setActivePrice(pr.pricing?.effectivePriceClp ?? 13990);
+        setPack1kgPrice(pr.pricing?.pack1kgEffectivePriceClp ?? 49990);
+        setPack3kgPrice(pr.pricing?.pack3kgEffectivePriceClp ?? 129990);
       }
       if (pRes && pRes.ok) setPartners((await pRes.json()).partners || []);
       if (cRes && cRes.ok) setCustomers((await cRes.json()).customers || []);
@@ -95,9 +100,29 @@ export default function SalesClient({
     };
   }, [loadData]);
 
+  const handleTierChange = (nextTier: "UNIT_250G" | "PACK_1KG" | "PACK_3KG") => {
+    setTierCode(nextTier);
+    const current = Number(quantityUnits || 0);
+    if (nextTier === "PACK_1KG" && (current <= 0 || current % 4 !== 0)) {
+      setQuantityUnits("4");
+    } else if (nextTier === "PACK_3KG" && (current <= 0 || current % 12 !== 0)) {
+      setQuantityUnits("12");
+    } else if (nextTier === "UNIT_250G" && current <= 0) {
+      setQuantityUnits("1");
+    }
+  };
+
+  const qtyNum = Math.max(0, Number(quantityUnits || 0));
+  const tierSubtotal =
+    tierCode === "PACK_1KG"
+      ? (qtyNum / 4) * pack1kgPrice
+      : tierCode === "PACK_3KG"
+        ? (qtyNum / 12) * pack3kgPrice
+        : activePrice * qtyNum;
+
   const estimatedTotal = Math.max(
     0,
-    activePrice * Number(quantityUnits || 0) -
+    Math.round(tierSubtotal) -
       (userRole === "ADMIN" ? Number(discountClp || 0) : 0)
   );
 
@@ -131,6 +156,7 @@ export default function SalesClient({
             {
               quantityUnits: Number(quantityUnits),
               grind,
+              tierCode,
             },
           ],
         }),
@@ -209,9 +235,17 @@ export default function SalesClient({
               Registrar Nueva Venta o Pedido
             </h2>
             <p className="text-xs text-[#6E5D4F]">
-              Precio unitario centralizado vigente:{" "}
+              Tarifas centralizadas vigentes:{" "}
               <strong className="font-mono text-[#143326]">
-                {formatCLP(activePrice)} / bolsa 250g
+                250g {formatCLP(activePrice)}
+              </strong>{" "}
+              ·{" "}
+              <strong className="font-mono text-[#143326]">
+                Pack 1 kg {formatCLP(pack1kgPrice)}
+              </strong>{" "}
+              ·{" "}
+              <strong className="font-mono text-[#143326]">
+                Caja 3 kg {formatCLP(pack3kgPrice)}
               </strong>
               . Los pedidos en estado PENDIENTE reservan stock sin reconocerse como
               venta hasta confirmarse.
@@ -223,7 +257,7 @@ export default function SalesClient({
         </div>
 
         <form onSubmit={handleCreateSale} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div>
               <label className="block text-xs font-semibold text-[#2A1B12] mb-1">
                 Tipo
@@ -279,18 +313,49 @@ export default function SalesClient({
 
             <div>
               <label className="block text-xs font-semibold text-[#2A1B12] mb-1">
+                Tarifa oficial
+              </label>
+              <select
+                value={tierCode}
+                onChange={(e) =>
+                  handleTierChange(
+                    e.target.value as "UNIT_250G" | "PACK_1KG" | "PACK_3KG"
+                  )
+                }
+                className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3 py-2 text-xs"
+              >
+                <option value="UNIT_250G">
+                  Unitaria 250g ({formatCLP(activePrice)})
+                </option>
+                <option value="PACK_1KG">
+                  Pack 1 Kilo · 4×250g ({formatCLP(pack1kgPrice)})
+                </option>
+                <option value="PACK_3KG">
+                  Caja 3 Kilos · 12×250g ({formatCLP(pack3kgPrice)})
+                </option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#2A1B12] mb-1">
                 Cantidad (bolsas 250g) *
               </label>
               <input
                 type="number"
-                min={1}
+                min={tierCode === "PACK_3KG" ? 12 : tierCode === "PACK_1KG" ? 4 : 1}
+                step={tierCode === "PACK_3KG" ? 12 : tierCode === "PACK_1KG" ? 4 : 1}
                 required
                 value={quantityUnits}
                 onChange={(e) => setQuantityUnits(e.target.value)}
                 className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3 py-2 text-xs font-mono"
               />
               <span className="text-[11px] font-mono text-[#6E5D4F]">
-                {formatKg(Number(quantityUnits || 0) * 0.25)}
+                {formatKg(qtyNum * 0.25)}
+                {tierCode === "PACK_1KG" && qtyNum >= 4
+                  ? ` · ${qtyNum / 4} pack(s) 1 kg`
+                  : tierCode === "PACK_3KG" && qtyNum >= 12
+                    ? ` · ${qtyNum / 12} caja(s) 3 kg`
+                    : ""}
               </span>
             </div>
 
@@ -377,11 +442,19 @@ export default function SalesClient({
                 onChange={(e) => setGrind(e.target.value)}
                 className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3 py-2 text-xs"
               >
-                <option value="Grano Entero">Grano Entero</option>
-                <option value="Moka Italiana (Fina)">Cafetera Italiana (Moka)</option>
-                <option value="Prensa Francesa (Gruesa)">Prensa Francesa</option>
-                <option value="Espresso de Barra (Extra Fina)">Espresso</option>
-                <option value="Filtro V60 / Goteo (Media)">Filtro / Goteo</option>
+                <option value="Grano Entero">Grano Entero (Disponible)</option>
+                <option value="Moka Italiana (Fina)" disabled>
+                  Cafetera Italiana / Moka (Próximamente)
+                </option>
+                <option value="Prensa Francesa (Gruesa)" disabled>
+                  Prensa Francesa (Próximamente)
+                </option>
+                <option value="Espresso de Barra (Extra Fina)" disabled>
+                  Espresso (Próximamente)
+                </option>
+                <option value="Filtro V60 / Goteo (Media)" disabled>
+                  Filtro / Goteo (Próximamente)
+                </option>
               </select>
             </div>
           </div>

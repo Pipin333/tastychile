@@ -729,4 +729,110 @@ describe("Selva Alta Roasters ERP — Pruebas de Aceptación (Escenarios A–G)"
     const summaryAfter = await getInventorySummary();
     expect(summaryAfter.reconciliation.isReconciled).toBe(true);
   });
+
+  it("Escenario I: Pricing centralizado por tier (Pack 1 kg $49.990 y Caja 3 kg $129.990), validación de múltiplos y actualización histórica", async () => {
+    // 1. Default seeded closed tier prices survive prior promo edits (backwards-compatible)
+    const active = await getActivePricing();
+    expect(active.pack1kgPriceClp).toBe(49990);
+    expect(active.pack3kgPriceClp).toBe(129990);
+    expect(active.pack1kgEffectivePriceClp).toBe(49990);
+    expect(active.pack3kgEffectivePriceClp).toBe(129990);
+
+    const catalogBefore = await getPublicProductOffering();
+    expect(catalogBefore.pack1kgPriceClp).toBe(49990);
+    expect(catalogBefore.pack3kgPriceClp).toBe(129990);
+    expect(catalogBefore.pack1kgDiscountPercent).toBe(31);
+    expect(catalogBefore.pack3kgDiscountPercent).toBe(40);
+
+    // 2. Non-multiple quantities for volume tiers must be rejected cleanly
+    await expect(
+      createSale(
+        {
+          saleType: "B2C",
+          channelCode: "VENTA_DIRECTA",
+          customerName: "Cliente Múltiplo Inválido",
+          status: "CONFIRMADO",
+          items: [{ quantityUnits: 5, tierCode: "PACK_1KG" }],
+        },
+        adminUser
+      )
+    ).rejects.toMatchObject({ status: 400, code: "INVALID_TIER_QUANTITY" });
+
+    // 3. Confirmed sales using PACK_1KG (4x250g) and PACK_3KG (12x250g) charge exact closed prices
+    const sale1kg = await createSale(
+      {
+        saleType: "B2C",
+        channelCode: "VENTA_DIRECTA",
+        customerName: "Cliente Pack 1 Kilo",
+        status: "CONFIRMADO",
+        paymentMethod: "TRANSFERENCIA",
+        items: [{ quantityUnits: 4, grind: "Grano Entero", tierCode: "PACK_1KG" }],
+      },
+      adminUser
+    );
+    expect(sale1kg.totalClp).toBe(49990);
+    expect(sale1kg.items[0].quantityUnits).toBe(4);
+    expect(sale1kg.items[0].weightKg).toBe(1);
+    expect(sale1kg.items[0].lineTotalClp).toBe(49990);
+
+    const sale3kg = await createSale(
+      {
+        saleType: "B2C",
+        channelCode: "VENTA_DIRECTA",
+        customerName: "Cliente Caja 3 Kilos",
+        status: "CONFIRMADO",
+        paymentMethod: "TRANSFERENCIA",
+        items: [{ quantityUnits: 12, grind: "Grano Entero", tierCode: "PACK_3KG" }],
+      },
+      adminUser
+    );
+    expect(sale3kg.totalClp).toBe(129990);
+    expect(sale3kg.items[0].quantityUnits).toBe(12);
+    expect(sale3kg.items[0].weightKg).toBe(3);
+    expect(sale3kg.items[0].lineTotalClp).toBe(129990);
+
+    // 4. Updating tier prices from Admin reflects immediately on public catalog & history,
+    // while prior sales keep their exact historical totals
+    await updatePricingPolicy(
+      {
+        regularPriceClp: 17990,
+        promoPriceClp: 13990,
+        pack1kgPriceClp: 51990,
+        pack3kgPriceClp: 134990,
+        promoActive: true,
+        reason: "Prueba de actualización de tiers por volumen",
+      },
+      adminUser
+    );
+
+    const catalogAfter = await getPublicProductOffering();
+    expect(catalogAfter.pack1kgPriceClp).toBe(51990);
+    expect(catalogAfter.pack3kgPriceClp).toBe(134990);
+
+    const history = await getPricingHistory();
+    expect(history[0].newPack1kgPriceClp).toBe(51990);
+    expect(history[0].newPack3kgPriceClp).toBe(134990);
+    expect(history[0].previousPack1kgPriceClp).toBe(49990);
+    expect(history[0].previousPack3kgPriceClp).toBe(129990);
+
+    const allSales = await listSales(adminUser);
+    expect(allSales.find((s) => s.id === sale1kg.id)?.totalClp).toBe(49990);
+    expect(allSales.find((s) => s.id === sale3kg.id)?.totalClp).toBe(129990);
+
+    // Restore canonical closed tier prices ($49.990 and $129.990)
+    await updatePricingPolicy(
+      {
+        regularPriceClp: 17990,
+        promoPriceClp: 13990,
+        pack1kgPriceClp: 49990,
+        pack3kgPriceClp: 129990,
+        promoActive: true,
+        reason: "Restaurar tarifas cerradas 1kg y 3kg",
+      },
+      adminUser
+    );
+
+    const summaryFinal = await getInventorySummary();
+    expect(summaryFinal.reconciliation.isReconciled).toBe(true);
+  });
 });

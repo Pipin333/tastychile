@@ -40,26 +40,32 @@ function sanitizeText(
     .slice(0, maxLength);
 }
 
-// Bag count multiplier per storefront tier (single centralized unit price from pricing_policies)
-const TIER_BAGS: Record<string, { name: string; bags: number }> = {
+// Storefront tier mapping synced with centralized pricing_policies (unit 250g, Pack 1kg, Caja 3kg)
+const TIER_BAGS: Record<
+  string,
+  { name: string; bags: number; tierCode: "UNIT_250G" | "PACK_1KG" | "PACK_3KG" }
+> = {
   "marsellesa-250g": {
     name: "Marsellesa de Altura · 250g (1 bolsa)",
     bags: 1,
+    tierCode: "UNIT_250G",
   },
   "marsellesa-1kg": {
     name: "Marsellesa de Altura · Pack 1 kg (4 × 250g)",
     bags: 4,
+    tierCode: "PACK_1KG",
   },
   "marsellesa-3kg": {
     name: "Marsellesa de Altura · Caja 3 kg (12 × 250g)",
     bags: 12,
+    tierCode: "PACK_3KG",
   },
 };
 
 /**
- * Creates an order in "Mago de Oz" mode synced with centralized pricing and ERP pending orders.
- * Sanitizes inputs, reserves stock in ERP (PENDIENTE status), preserves legacy orders table,
- * and sends instant email via Resend.
+ * Creates an order in "Mago de Oz" mode synced with centralized tier pricing and ERP pending orders.
+ * Sanitizes inputs, enforces whole bean while ground formats are coming soon, reserves stock in ERP (PENDIENTE status),
+ * preserves legacy orders table, and sends instant email via Resend.
  */
 export async function createWizardOfOzOrder(payload: {
   name: string;
@@ -134,23 +140,34 @@ export async function createWizardOfOzOrder(payload: {
 
   try {
     const offering = await getPublicProductOffering();
-    const unitPrice = offering.effectivePriceClp;
     const regularUnitPrice = offering.regularPriceClp;
 
     let subtotal = 0;
-    const erpSaleItems: Array<{ quantityUnits: number; grind: string }> = [];
+    const erpSaleItems: Array<{
+      quantityUnits: number;
+      grind: string;
+      tierCode: "UNIT_250G" | "PACK_1KG" | "PACK_3KG";
+    }> = [];
 
     const validatedItems: OrderItem[] = items.map((item) => {
       const tier = TIER_BAGS[item.id] || TIER_BAGS["marsellesa-250g"];
       const qty = Math.min(50, Math.max(1, Math.floor(Number(item.quantity) || 1)));
-      const tierPrice = unitPrice * tier.bags;
+      const tierPrice =
+        tier.tierCode === "PACK_1KG"
+          ? offering.pack1kgPriceClp
+          : tier.tierCode === "PACK_3KG"
+            ? offering.pack3kgPriceClp
+            : offering.effectivePriceClp;
       const tierRegularPrice = regularUnitPrice * tier.bags;
+      const perBagApprox = Math.round(tierPrice / tier.bags);
       subtotal += tierPrice * qty;
 
-      const cleanGrind = sanitizeText(item.grind, 60) || "Grano Entero";
+      // Ground formats are currently disabled ("Próximamente"); enforce Grano Entero server-side
+      const cleanGrind = "Grano Entero";
       erpSaleItems.push({
         quantityUnits: tier.bags * qty,
         grind: cleanGrind,
+        tierCode: tier.tierCode,
       });
 
       return {
@@ -159,12 +176,14 @@ export async function createWizardOfOzOrder(payload: {
         price: tierPrice,
         quantity: qty,
         grind: cleanGrind,
-        detail: `${tier.bags} ${tier.bags === 1 ? "bolsa" : "bolsas"} de 250g ($${unitPrice.toLocaleString("es-CL")} c/u${offering.isPromoEffective ? ` · Normal $${tierRegularPrice.toLocaleString("es-CL")}` : ""})`,
+        detail: `${tier.bags} ${tier.bags === 1 ? "bolsa" : "bolsas"} de 250g ($${perBagApprox.toLocaleString("es-CL")} c/u${tierPrice < tierRegularPrice ? ` · Normal $${tierRegularPrice.toLocaleString("es-CL")}` : ""})`,
       };
     });
 
-    // Despacho sin costo sobre 4 bolsas (1 kg) o $39.990 CLP en Gran Santiago urbano
-    const shipping = subtotal >= 39990 ? 0 : 3900;
+    // Despacho sin costo desde Pack 1 kg (4 bolsas de 250g) en Gran Santiago urbano
+    const totalBags = erpSaleItems.reduce((sum, it) => sum + it.quantityUnits, 0);
+    const shipping =
+      totalBags >= 4 || subtotal >= offering.pack1kgPriceClp ? 0 : 3900;
     const total = subtotal + shipping;
 
     const orderNumber = `SAR-${Math.floor(100000 + Math.random() * 900000)}`;

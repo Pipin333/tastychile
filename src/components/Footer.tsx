@@ -16,7 +16,7 @@ export default function Footer() {
             <p className="text-sm text-[#D5CBB8] leading-relaxed">
               Café de especialidad cultivado bajo sombra de bosque nuboso a
               1.820 msnm frente a La Bella Durmiente en Tingo María, Huánuco,
-              Perú. Tostado y molido a pedido en Chile.
+              Perú. Tostado en grano entero en bolsas selladas de 250g.
             </p>
             <p className="font-mono text-xs text-[#A9BFA8]">
               Cosecha familiar · Marsellesa de Altura (87.0 SCA)

@@ -181,12 +181,12 @@ export default function B2BPage() {
                     Listo para Preparar
                   </span>
                   <h3 className="text-base font-bold text-[#2A1B12] mb-2">
-                    En grano o molido para tu equipo
+                    Grano entero fresco de altura
                   </h3>
                   <p className="text-sm text-[#4A3F35] leading-relaxed">
-                    Si tienes molino en barra lo entregamos en grano entero; si
-                    es para oficina, lo enviamos molido para filtro, prensa o
-                    moka.
+                    Entregamos en grano entero sellado con válvula para máxima
+                    frescura en barra u oficina (moliendas a medida disponibles
+                    próximamente).
                   </p>
                 </div>
                 <div className="bg-[#F3ECE1] border border-[#DFD3C3] rounded-xl p-5">
@@ -406,7 +406,7 @@ export default function B2BPage() {
                         htmlFor="b2b-grind"
                         className="block text-xs font-semibold text-[#2A1B12] mb-1.5"
                       >
-                        ¿En grano o molido?
+                        Presentación
                       </label>
                       <select
                         id="b2b-grind"
@@ -415,18 +415,18 @@ export default function B2BPage() {
                         disabled={contactStatus === "loading"}
                         className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3.5 py-2.5 text-sm text-[#2A1B12] focus:outline-none focus:ring-2 focus:ring-[#9E2A2B] disabled:opacity-50"
                       >
-                        <option value="Grano Entero">Grano Entero</option>
-                        <option value="Molienda Espresso de Barra">
-                          Molido para Máquina de Espresso
+                        <option value="Grano Entero">Grano Entero (Disponible)</option>
+                        <option value="Molienda Espresso de Barra" disabled>
+                          Molido para Máquina de Espresso (Próximamente)
                         </option>
-                        <option value="Molienda Filtro V60 / Goteo">
-                          Molido para Cafetera de Filtro / Goteo
+                        <option value="Molienda Filtro V60 / Goteo" disabled>
+                          Molido para Cafetera de Filtro / Goteo (Próximamente)
                         </option>
-                        <option value="Molienda Prensa Francesa">
-                          Molido para Prensa Francesa
+                        <option value="Molienda Prensa Francesa" disabled>
+                          Molido para Prensa Francesa (Próximamente)
                         </option>
-                        <option value="Molienda Moka Italiana">
-                          Molido para Cafetera Italiana (Moka)
+                        <option value="Molienda Moka Italiana" disabled>
+                          Molido para Cafetera Italiana / Moka (Próximamente)
                         </option>
                       </select>
                     </div>

@@ -85,3 +85,26 @@ export async function runMigrations(): Promise<{
     client.release();
   }
 }
+
+let migrationsEnsured = false;
+let migrationsPromise: Promise<void> | null = null;
+
+/**
+ * Ensures all versioned SQL migrations have been applied once per runtime instance.
+ * Safe to invoke from public or admin entry points without duplicating work.
+ */
+export async function ensureMigrationsApplied(): Promise<void> {
+  if (migrationsEnsured) return;
+  if (migrationsPromise) return migrationsPromise;
+
+  migrationsPromise = runMigrations()
+    .then(() => {
+      migrationsEnsured = true;
+    })
+    .finally(() => {
+      migrationsPromise = null;
+    });
+
+  return migrationsPromise;
+}
+

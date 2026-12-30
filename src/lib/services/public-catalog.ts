@@ -1,5 +1,11 @@
 import { isDatabaseConfigured, query } from "@/lib/db";
-import { getActivePricing, PRIMARY_PRODUCT_SKU } from "./pricing";
+import { ensureMigrationsApplied } from "@/lib/migrations";
+import {
+  DEFAULT_PACK_1KG_PRICE_CLP,
+  DEFAULT_PACK_3KG_PRICE_CLP,
+  getActivePricing,
+  PRIMARY_PRODUCT_SKU,
+} from "./pricing";
 
 export interface PublicProductOffering {
   sku: string;
@@ -18,6 +24,12 @@ export interface PublicProductOffering {
   effectivePriceClp: number;
   savingsClp: number;
   discountPercent: number;
+  pack1kgPriceClp: number;
+  pack1kgRegularPriceClp: number;
+  pack1kgDiscountPercent: number;
+  pack3kgPriceClp: number;
+  pack3kgRegularPriceClp: number;
+  pack3kgDiscountPercent: number;
   includesIva: boolean;
   /**
    * Public availability calculated from real sellable warehouse stock,
@@ -45,6 +57,12 @@ const FALLBACK_PUBLIC_OFFERING: PublicProductOffering = {
   effectivePriceClp: 13990,
   savingsClp: 4000,
   discountPercent: 22,
+  pack1kgPriceClp: DEFAULT_PACK_1KG_PRICE_CLP,
+  pack1kgRegularPriceClp: 17990 * 4,
+  pack1kgDiscountPercent: 31,
+  pack3kgPriceClp: DEFAULT_PACK_3KG_PRICE_CLP,
+  pack3kgRegularPriceClp: 17990 * 12,
+  pack3kgDiscountPercent: 40,
   includesIva: true,
   availabilityStatus: "IN_STOCK",
   availabilityLabel: "Disponible para despacho inmediato",
@@ -52,7 +70,7 @@ const FALLBACK_PUBLIC_OFFERING: PublicProductOffering = {
 };
 
 /**
- * Fetches live public offering (product details + centralized pricing + real availability state).
+ * Fetches live public offering (product details + centralized tier pricing + real availability state).
  * Strictly strips all internal inventory counts, partner stock, and financial metrics.
  */
 export async function getPublicProductOffering(): Promise<PublicProductOffering> {
@@ -61,6 +79,7 @@ export async function getPublicProductOffering(): Promise<PublicProductOffering>
   }
 
   try {
+    await ensureMigrationsApplied();
     const pricing = await getActivePricing(PRIMARY_PRODUCT_SKU);
     const prodRes = await query<{
       origin_country: string;
@@ -117,6 +136,12 @@ export async function getPublicProductOffering(): Promise<PublicProductOffering>
       effectivePriceClp: pricing.effectivePriceClp,
       savingsClp: pricing.savingsClp,
       discountPercent: pricing.discountPercent,
+      pack1kgPriceClp: pricing.pack1kgEffectivePriceClp,
+      pack1kgRegularPriceClp: pricing.pack1kgRegularPriceClp,
+      pack1kgDiscountPercent: pricing.pack1kgDiscountPercent,
+      pack3kgPriceClp: pricing.pack3kgEffectivePriceClp,
+      pack3kgRegularPriceClp: pricing.pack3kgRegularPriceClp,
+      pack3kgDiscountPercent: pricing.pack3kgDiscountPercent,
       includesIva: pricing.includesIva,
       availabilityStatus,
       availabilityLabel,

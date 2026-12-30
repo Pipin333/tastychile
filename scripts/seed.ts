@@ -300,7 +300,7 @@ export async function seedInitialOperations(options?: SeedOptions) {
       productId = insertedProd.rows[0].id;
     }
 
-    // 6. Centralized Pricing Policy ($17.990 regular, $13.990 promo active)
+    // 6. Centralized Pricing Policy ($17.990 regular, $13.990 promo active, Pack 1kg $49.990, Caja 3kg $129.990)
     const existingPolicy = await query<{ id: string }>(
       "SELECT id FROM pricing_policies WHERE product_id = $1",
       [productId],
@@ -310,9 +310,10 @@ export async function seedInitialOperations(options?: SeedOptions) {
       await query(
         `INSERT INTO pricing_policies (
            product_id, regular_price_clp, promo_price_clp, promo_active,
+           pack_1kg_price_clp, pack_3kg_price_clp,
            currency, includes_iva, updated_by
          )
-         VALUES ($1, 17990.00, 13990.00, TRUE, 'CLP', TRUE, $2)`,
+         VALUES ($1, 17990.00, 13990.00, TRUE, 49990.00, 129990.00, 'CLP', TRUE, $2)`,
         [productId, adminId],
         client
       );
@@ -320,12 +321,15 @@ export async function seedInitialOperations(options?: SeedOptions) {
         `INSERT INTO pricing_history (
            product_id, previous_regular_price_clp, new_regular_price_clp,
            previous_promo_price_clp, new_promo_price_clp,
-           previous_promo_active, new_promo_active, reason, changed_by
+           previous_promo_active, new_promo_active,
+           previous_pack_1kg_price_clp, new_pack_1kg_price_clp,
+           previous_pack_3kg_price_clp, new_pack_3kg_price_clp,
+           reason, changed_by
          )
-         VALUES ($1, NULL, 17990.00, NULL, 13990.00, NULL, TRUE, $2, $3)`,
+         VALUES ($1, NULL, 17990.00, NULL, 13990.00, NULL, TRUE, NULL, 49990.00, NULL, 129990.00, $2, $3)`,
         [
           productId,
-          "Política comercial inicial de precio único Selva Alta Roasters",
+          "Política comercial inicial de precio único y packs por volumen Selva Alta Roasters",
           adminId,
         ],
         client

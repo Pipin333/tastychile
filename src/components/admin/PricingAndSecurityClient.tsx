@@ -39,10 +39,13 @@ export default function PricingAndSecurityClient() {
   // Pricing form
   const [regularPrice, setRegularPrice] = useState("17990");
   const [promoPrice, setPromoPrice] = useState("13990");
+  const [pack1kgPrice, setPack1kgPrice] = useState("49990");
+  const [pack3kgPrice, setPack3kgPrice] = useState("129990");
   const [promoActive, setPromoActive] = useState(true);
   const [promoStartsAt, setPromoStartsAt] = useState("");
   const [promoEndsAt, setPromoEndsAt] = useState("");
   const [reason, setReason] = useState("");
+  const [savingPricing, setSavingPricing] = useState(false);
 
   // New User form
   const [uEmail, setUEmail] = useState("");
@@ -69,6 +72,16 @@ export default function PricingAndSecurityClient() {
         setRegularPrice(String(pj.pricing.regularPriceClp));
         setPromoPrice(
           pj.pricing.promoPriceClp !== null ? String(pj.pricing.promoPriceClp) : ""
+        );
+        setPack1kgPrice(
+          pj.pricing.pack1kgPriceClp !== null && pj.pricing.pack1kgPriceClp !== undefined
+            ? String(pj.pricing.pack1kgPriceClp)
+            : ""
+        );
+        setPack3kgPrice(
+          pj.pricing.pack3kgPriceClp !== null && pj.pricing.pack3kgPriceClp !== undefined
+            ? String(pj.pricing.pack3kgPriceClp)
+            : ""
         );
         setPromoActive(Boolean(pj.pricing.promoActive));
         setPromoStartsAt(
@@ -97,6 +110,7 @@ export default function PricingAndSecurityClient() {
   const handleSavePricing = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg(null);
+    setSavingPricing(true);
     try {
       const res = await fetch("/api/admin/pricing", {
         method: "PATCH",
@@ -104,6 +118,8 @@ export default function PricingAndSecurityClient() {
         body: JSON.stringify({
           regularPriceClp: Number(regularPrice),
           promoPriceClp: promoPrice ? Number(promoPrice) : null,
+          pack1kgPriceClp: pack1kgPrice ? Number(pack1kgPrice) : null,
+          pack3kgPriceClp: pack3kgPrice ? Number(pack3kgPrice) : null,
           promoActive,
           promoStartsAt: promoStartsAt ? new Date(promoStartsAt).toISOString() : null,
           promoEndsAt: promoEndsAt ? new Date(promoEndsAt).toISOString() : null,
@@ -114,7 +130,7 @@ export default function PricingAndSecurityClient() {
       if (!res.ok) throw new Error(json.error || "Error actualizando precios.");
       setMsg({
         type: "ok",
-        text: `Precio centralizado actualizado (${formatCLP(json.pricing.effectivePriceClp)}). La landing pública y futuras ventas ya reflejan este valor.`,
+        text: `Tarifas centralizadas actualizadas: 250g ${formatCLP(json.pricing.effectivePriceClp)} · Pack 1 kg ${formatCLP(json.pricing.pack1kgEffectivePriceClp)} · Caja 3 kg ${formatCLP(json.pricing.pack3kgEffectivePriceClp)}. La landing pública y futuras ventas ya reflejan estos valores.`,
       });
       setReason("");
       await loadAll();
@@ -123,6 +139,8 @@ export default function PricingAndSecurityClient() {
         type: "err",
         text: err instanceof Error ? err.message : "Error inesperado.",
       });
+    } finally {
+      setSavingPricing(false);
     }
   };
 
@@ -268,7 +286,7 @@ export default function PricingAndSecurityClient() {
         <section className="lg:col-span-6 bg-[#FFFDF9] border border-[#DFD3C3] rounded-2xl p-5 space-y-4">
           <div>
             <h2 className="text-base font-bold text-[#143326]">
-              Política Comercial de Precio Único (250g)
+              Política Comercial de Precio Único y Tiers por Volumen
             </h2>
             <p className="text-xs text-[#6E5D4F]">
               Ningún socio ni vendedor puede fijar precios propios. Las ventas
@@ -280,7 +298,7 @@ export default function PricingAndSecurityClient() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold mb-1">
-                  Precio Regular (CLP) *
+                  Precio Regular 250g (CLP) *
                 </label>
                 <input
                   type="number"
@@ -293,7 +311,7 @@ export default function PricingAndSecurityClient() {
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">
-                  Precio Promocional (CLP)
+                  Precio Promocional 250g (CLP)
                 </label>
                 <input
                   type="number"
@@ -302,6 +320,45 @@ export default function PricingAndSecurityClient() {
                   onChange={(e) => setPromoPrice(e.target.value)}
                   className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3 py-2 text-sm font-mono font-bold text-[#9E2A2B]"
                 />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 bg-[#FAF6F0]/80 border border-[#DFD3C3] rounded-xl p-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#143326] mb-1">
+                  Pack 1 Kilo · 4×250g (CLP)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={pack1kgPrice}
+                  onChange={(e) => setPack1kgPrice(e.target.value)}
+                  placeholder="49990"
+                  className="w-full bg-[#FFFDF9] border border-[#DFD3C3] rounded-lg px-3 py-2 text-sm font-mono font-bold text-[#143326]"
+                />
+                {Number(pack1kgPrice) > 0 && (
+                  <span className="block text-[10px] font-mono text-[#6E5D4F] mt-1">
+                    ~{formatCLP(Math.round(Number(pack1kgPrice) / 4))}/bolsa · cerrado
+                  </span>
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#143326] mb-1">
+                  Caja 3 Kilos · 12×250g (CLP)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={pack3kgPrice}
+                  onChange={(e) => setPack3kgPrice(e.target.value)}
+                  placeholder="129990"
+                  className="w-full bg-[#FFFDF9] border border-[#DFD3C3] rounded-lg px-3 py-2 text-sm font-mono font-bold text-[#143326]"
+                />
+                {Number(pack3kgPrice) > 0 && (
+                  <span className="block text-[10px] font-mono text-[#6E5D4F] mt-1">
+                    ~{formatCLP(Math.round(Number(pack3kgPrice) / 12))}/bolsa · cerrado
+                  </span>
+                )}
               </div>
             </div>
 
@@ -347,39 +404,65 @@ export default function PricingAndSecurityClient() {
                 required
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                placeholder="Ej: Ajuste campaña lanzamiento / fin de promoción"
+                placeholder="Ej: Ajuste campaña lanzamiento / precios por volumen"
                 className="w-full bg-[#FAF6F0] border border-[#DFD3C3] rounded-lg px-3 py-2 text-xs"
               />
             </div>
 
             <button
               type="submit"
-              className="w-full bg-[#9E2A2B] hover:bg-[#7D2021] text-white font-semibold text-xs py-2.5 rounded-lg"
+              disabled={savingPricing}
+              className="w-full bg-[#9E2A2B] hover:bg-[#7D2021] disabled:opacity-50 text-white font-semibold text-xs py-2.5 rounded-lg"
             >
-              Guardar y Sincronizar Precio
+              {savingPricing
+                ? "Guardando y sincronizando..."
+                : "Guardar y Sincronizar Tarifas"}
             </button>
           </form>
 
           {pricing && (
-            <div className="bg-[#143326] text-[#FAF6F0] rounded-xl p-4 flex items-center justify-between text-xs">
-              <div>
-                <span className="font-mono text-[10px] uppercase text-[#A9BFA8] block">
-                  Vista en Landing Pública
+            <div className="bg-[#143326] text-[#FAF6F0] rounded-xl p-4 space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-[#A9BFA8]">
+                  Vista en Landing Pública y Tienda
                 </span>
-                <span className="font-mono text-xl font-bold">
-                  {formatCLP(pricing.effectivePriceClp)}
+                <span className="font-mono text-[10px] bg-[#9E2A2B] px-2.5 py-0.5 rounded font-bold">
+                  {pricing.isPromoEffective
+                    ? `-${pricing.discountPercent}% PROMO`
+                    : "PRECIO REGULAR"}
                 </span>
-                {pricing.isPromoEffective && (
-                  <span className="font-mono text-xs text-[#D5CBB8] line-through ml-2">
-                    {formatCLP(pricing.regularPriceClp)}
-                  </span>
-                )}
               </div>
-              <span className="font-mono text-[10px] bg-[#9E2A2B] px-2.5 py-1 rounded font-bold">
-                {pricing.isPromoEffective
-                  ? `-${pricing.discountPercent}% PROMO`
-                  : "PRECIO REGULAR"}
-              </span>
+              <div className="grid grid-cols-3 gap-2 pt-1 border-t border-[#FAF6F0]/15">
+                <div>
+                  <span className="block text-[10px] text-[#A9BFA8]">1 Bolsa (250g)</span>
+                  <span className="font-mono text-base font-bold block">
+                    {formatCLP(pricing.effectivePriceClp)}
+                  </span>
+                  {pricing.isPromoEffective && (
+                    <span className="font-mono text-[10px] text-[#D5CBB8] line-through">
+                      {formatCLP(pricing.regularPriceClp)}
+                    </span>
+                  )}
+                </div>
+                <div>
+                  <span className="block text-[10px] text-[#A9BFA8]">Pack 1 Kilo</span>
+                  <span className="font-mono text-base font-bold block">
+                    {formatCLP(pricing.pack1kgEffectivePriceClp)}
+                  </span>
+                  <span className="font-mono text-[10px] text-[#D5CBB8]">
+                    -{pricing.pack1kgDiscountPercent}% · 4×250g
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[10px] text-[#A9BFA8]">Caja 3 Kilos</span>
+                  <span className="font-mono text-base font-bold block">
+                    {formatCLP(pricing.pack3kgEffectivePriceClp)}
+                  </span>
+                  <span className="font-mono text-[10px] text-[#D5CBB8]">
+                    -{pricing.pack3kgDiscountPercent}% · 12×250g
+                  </span>
+                </div>
+              </div>
             </div>
           )}
         </section>
@@ -389,13 +472,15 @@ export default function PricingAndSecurityClient() {
           <h2 className="text-base font-bold text-[#143326]">
             Historial de Modificaciones de Precio
           </h2>
-          <div className="overflow-x-auto max-h-96 overflow-y-auto">
+          <div className="overflow-x-auto max-h-[28rem] overflow-y-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-[#DFD3C3] text-left font-mono uppercase text-[10px] text-[#6E5D4F]">
                   <th className="py-2 pr-2">Fecha</th>
                   <th className="py-2 pr-2 text-right">Regular</th>
                   <th className="py-2 pr-2 text-right">Promo</th>
+                  <th className="py-2 pr-2 text-right">1 kg</th>
+                  <th className="py-2 pr-2 text-right">3 kg</th>
                   <th className="py-2 pr-2">Estado</th>
                   <th className="py-2">Motivo</th>
                 </tr>
@@ -403,14 +488,20 @@ export default function PricingAndSecurityClient() {
               <tbody className="divide-y divide-[#DFD3C3]/60">
                 {history.map((h) => (
                   <tr key={h.id}>
-                    <td className="py-2 pr-2 font-mono text-[10px] text-[#6E5D4F]">
+                    <td className="py-2 pr-2 font-mono text-[10px] text-[#6E5D4F] whitespace-nowrap">
                       {new Date(h.changedAt).toLocaleString("es-CL")}
                     </td>
-                    <td className="py-2 pr-2 text-right font-mono font-semibold">
+                    <td className="py-2 pr-2 text-right font-mono font-semibold whitespace-nowrap">
                       {formatCLP(h.newRegularPriceClp)}
                     </td>
-                    <td className="py-2 pr-2 text-right font-mono text-[#9E2A2B] font-semibold">
+                    <td className="py-2 pr-2 text-right font-mono text-[#9E2A2B] font-semibold whitespace-nowrap">
                       {h.newPromoPriceClp ? formatCLP(h.newPromoPriceClp) : "-"}
+                    </td>
+                    <td className="py-2 pr-2 text-right font-mono text-[#143326] font-semibold whitespace-nowrap">
+                      {h.newPack1kgPriceClp ? formatCLP(h.newPack1kgPriceClp) : "-"}
+                    </td>
+                    <td className="py-2 pr-2 text-right font-mono text-[#143326] font-semibold whitespace-nowrap">
+                      {h.newPack3kgPriceClp ? formatCLP(h.newPack3kgPriceClp) : "-"}
                     </td>
                     <td className="py-2 pr-2 font-mono text-[10px]">
                       {h.newPromoActive ? "ACTIVA" : "INACTIVA"}

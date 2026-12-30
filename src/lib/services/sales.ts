@@ -4,7 +4,12 @@ import { query, withTransaction } from "@/lib/db";
 import { logAudit, type SessionUser } from "@/lib/auth";
 import { DomainError } from "@/lib/domain-errors";
 import { roundMoney, splitGrossCLP, unitsToKg } from "@/lib/money";
-import { getActivePricing, PRIMARY_PRODUCT_SKU } from "./pricing";
+import {
+  getActivePricing,
+  PRIMARY_PRODUCT_SKU,
+  resolveSaleLinePricing,
+  type PricingTierCode,
+} from "./pricing";
 import {
   recordInventoryMovement,
   resolveDefaultProductAndLot,
@@ -96,6 +101,7 @@ export interface CreateSaleInput {
     lotId?: string;
     quantityUnits: number;
     grind?: string;
+    tierCode?: PricingTierCode;
   }>;
 }
 
@@ -359,7 +365,8 @@ export async function createSale(
       const pricing = await getActivePricing(productId, client);
       const unitCostSnapshotClp = await getLotEstimatedUnitCost(lotId, client);
 
-      const lineTotalClp = roundMoney(pricing.effectivePriceClp * qty);
+      const { lineTotalClp, unitPriceClp, promoApplied } =
+        resolveSaleLinePricing(qty, pricing, rawItem.tierCode);
       subtotalClp = roundMoney(subtotalClp + lineTotalClp);
 
       preparedItems.push({
@@ -367,9 +374,9 @@ export async function createSale(
         lotId,
         quantityUnits: qty,
         weightKg: unitsToKg(qty, unitWeightGrams),
-        unitPriceClp: pricing.effectivePriceClp,
+        unitPriceClp,
         regularPriceSnapshotClp: pricing.regularPriceClp,
-        promoApplied: pricing.isPromoEffective,
+        promoApplied,
         grind: rawItem.grind?.trim() || "Grano Entero",
         lineTotalClp,
         unitCostSnapshotClp,

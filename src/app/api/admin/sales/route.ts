@@ -45,6 +45,7 @@ const createSaleSchema = z.object({
         lotId: z.string().uuid().optional(),
         quantityUnits: z.number().int().positive(),
         grind: z.string().max(80).optional(),
+        tierCode: z.enum(["UNIT_250G", "PACK_1KG", "PACK_3KG"]).optional(),
       })
     )
     .min(1),

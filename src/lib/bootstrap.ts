@@ -26,20 +26,12 @@ export async function ensureBootstrapped(): Promise<void> {
   if (bootstrapPromise) return bootstrapPromise;
 
   bootstrapPromise = (async () => {
-    let hasAdmin = false;
-    try {
-      const check = await query<{ count: string }>(
-        "SELECT COUNT(*) AS count FROM users WHERE role = 'ADMIN' AND is_active = TRUE"
-      );
-      hasAdmin = Number(check.rows[0]?.count ?? 0) > 0;
-    } catch {
-      // Tables likely do not exist yet; run versioned migrations now.
-      await runMigrations();
-      const recheck = await query<{ count: string }>(
-        "SELECT COUNT(*) AS count FROM users WHERE role = 'ADMIN' AND is_active = TRUE"
-      );
-      hasAdmin = Number(recheck.rows[0]?.count ?? 0) > 0;
-    }
+    await runMigrations();
+
+    const check = await query<{ count: string }>(
+      "SELECT COUNT(*) AS count FROM users WHERE role = 'ADMIN' AND is_active = TRUE"
+    );
+    const hasAdmin = Number(check.rows[0]?.count ?? 0) > 0;
 
     if (hasAdmin) {
       bootstrapDone = true;

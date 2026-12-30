@@ -130,10 +130,10 @@ export default function TerminosPage() {
                 <strong className="text-[#2A1B12]">
                   Precios de Bolsas de 250g y Packs:
                 </strong>{" "}
-                Los valores promocionales publicados en pesos chilenos (1 bolsa
-                de 250g por $11.500, pack de 4 bolsas / 1 kg por $39.990 y caja
-                de 12 bolsas / 3 kg por $104.990) incluyen IVA. Los packs de 1
-                kg y 3 kg incluyen envío gratis en comunas urbanas de Santiago.
+                Todos los valores vigentes publicados en pesos chilenos en la
+                plataforma (bolsa de 250g, Pack 1 kg de 4 bolsas y Caja 3 kg de
+                12 bolsas) incluyen IVA. Los packs de 1 kg y 3 kg incluyen envío
+                gratis en comunas urbanas de Santiago.
               </li>
               <li>
                 <strong className="text-[#2A1B12]">
@@ -141,7 +141,7 @@ export default function TerminosPage() {
                 </strong>{" "}
                 Al enviar tu pedido recibes un comprobante automático en tu
                 correo. Un representante de Selva Alta se contactará contigo en
-                breve para confirmar tu molienda, coordinar el pago por
+                breve para confirmar tu pedido, coordinar el pago por
                 transferencia o factura electrónica y agendar la entrega.
               </li>
               <li>

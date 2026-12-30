@@ -14,6 +14,8 @@ const updatePricingSchema = z.object({
   regularPriceClp: z.number().positive(),
   promoPriceClp: z.number().positive().nullable(),
   promoActive: z.boolean(),
+  pack1kgPriceClp: z.number().positive().nullable().optional(),
+  pack3kgPriceClp: z.number().positive().nullable().optional(),
   promoStartsAt: z.string().datetime().nullable().optional(),
   promoEndsAt: z.string().datetime().nullable().optional(),
   reason: z.string().max(400).optional(),
